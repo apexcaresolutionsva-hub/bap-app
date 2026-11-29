@@ -4313,13 +4313,13 @@ function renderAnalysis(box, a, at) {
   const rng = (o) => o && (o.low != null || o.high != null) ? money(o.low) + " to " + money(o.high) : "Not enough data";
   box.append(el("div", {}, el("span", { class: "badge" + (r.verdict === "pursue" ? " signed" : r.verdict === "pass" ? " warn" : ""), text: VERDICT[r.verdict] || r.verdict || "" }), " ",
     el("b", { text: r.headline || "" })));
-  if (at) box.append(el("div", { class: "sub", text: "Analyzed " + when(at) }));
+  if (at) box.append(el("div", { class: "sub", text: "Analyzed " + when(at) + (r.confidence ? " · " + r.confidence + " confidence" : "") }));
   if (r.v === 2) {
     // one-screen summary: deadline, why, numbers, contact rules, 3 questions
     const au = r.auction;
     if (au && au.status === "scheduled") box.append(el("p", { style: "margin:8px 0 4px" },
-      el("span", { class: "badge warn", text: "Tax sale in " + au.days_away + " day" + (au.days_away === 1 ? "" : "s") }), " ",
-      el("span", { class: "sub", text: au.sale_date + ". The owner still holds title until the sale. " + (au.redemption || "") })));
+      el("span", { class: "badge warn", text: (au.kind === "foreclosure" ? "Foreclosure sale in " : "Tax sale in ") + au.days_away + " day" + (au.days_away === 1 ? "" : "s") }), " ",
+      el("span", { class: "sub", text: au.sale_date + (au.kind === "foreclosure" ? ". The owner can reinstate or sell before the sale. " : ". The owner still holds title until the sale. ") + (au.redemption || "") })));
     else if (au && au.status === "struck_off_to_county") box.append(el("p", { class: "sub", text: "Struck off to the county: bought through the county resale, not from the owner." }));
     if (r.why && r.why.length) { const ul = el("ul", { style: "margin:6px 0 6px 18px;padding:0;font-size:14px" }); for (const w of r.why) ul.append(el("li", { text: w })); box.append(ul); }
     const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
@@ -4329,9 +4329,12 @@ function renderAnalysis(box, a, at) {
     row("Value source", r.value_source);
     if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
     if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
+    if (r.exit && r.exit.best) row("Best exit", r.exit.best + (r.exit.why ? ". " + r.exit.why : "") + (r.exit.backup ? " Backup: " + r.exit.backup : ""));
     row("Deadline", r.deadline);
     if (r.contact) row("Contact", [r.contact.allowed, r.contact.how].filter(Boolean).join(". "));
     box.append(dl);
+    if (r.check_first && r.check_first.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Check before you offer" }));
+      const cl = el("ul", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const c of r.check_first) cl.append(el("li", { text: c })); box.append(cl); }
     if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Ask the owner" }));
       const ol = el("ol", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const q of r.questions) ol.append(el("li", { text: q })); box.append(ol); }
   } else {
