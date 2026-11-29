@@ -1099,7 +1099,8 @@ async function showApp(user) {
   shownFor = user.id;
   $("auth").classList.add("hidden"); $("app").classList.remove("hidden");
   $("signout").classList.remove("hidden"); $("practiceBtn").classList.toggle("hidden", PRACTICE); $("practiceBtn").onclick = enterPractice; $("who").textContent = user.email; $("views").classList.remove("hidden");
-  await loadCounties(); await buildStaticFilters(); await loadSaved(); updateFacets(filters()); initMap(); bizNudge(); ibStartPolling();
+  // counts load once the map is ready (for the area on screen); the whole-country count took 6+ seconds on every sign-in
+  await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
     const pv = pendingView; pendingView = null;
     let last = null, lead = null;   // reopen where you left off (within 12 hours)
@@ -1759,7 +1760,7 @@ function openList() { if (mapCardOpen) mapCardOpen.remove(); listOpen = true; $(
 function closeList() { listOpen = false; $("listPanel").classList.add("hidden"); }
 function initMap() {
   if (leadMap) return;
-  if (typeof maplibregl === "undefined") { $("mapCount").textContent = "Map couldn't load. Showing the list instead."; openList(); return; }
+  if (typeof maplibregl === "undefined") { $("mapCount").textContent = "Map couldn't load. Showing the list instead."; openList(); updateFacets(filters()); return; }
   const leg = $("mapLegend");
   for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "code_violation", "owner"])
     leg.append(el("span", {}, el("i", { style: "background:" + KIND_COLORS[k] }), k === "owner" ? "Owner signals" : KINDS[k]));
@@ -1795,7 +1796,7 @@ function initMap() {
       showMapCard(new maplibregl.Popup({ offset: 12, maxWidth: "300px" }).setLngLat(e.features[0].geometry.coordinates).setDOMContent(mapCard(it)));
     });
     leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters()); if (listOpen) { state.page = 0; search(); } }, 300); });
-    mapReady = true; refreshMap();
+    mapReady = true; refreshMap(); updateFacets(filters());
     sb.rpc("map_coverage").then(({ data }) => {
       if (data && data.leads && data.mapped < data.leads) {
         $("mapNote").textContent = Number(data.mapped).toLocaleString("en-US") + " of " + Number(data.leads).toLocaleString("en-US") +
@@ -2728,7 +2729,7 @@ function openNational() {
     if (r.practice) { msg.textContent = "Practice mode: no real search was run."; return; }
     last = r;
     const n = Math.min(Number(r.count) || 0, Number(max.value));
-    msg.textContent = (Number(r.count) || 0).toLocaleString("en-US") + " found in " + where.label + (r.cached ? " (checked earlier today)" : "") + "." +
+    msg.textContent = (Number(r.count) || 0).toLocaleString("en-US") + " found in " + where.label + (r.cached ? " (checked earlier today)" : "") + "." + (r.note ? " " + r.note : "") +
       (n ? " Adding " + n + (r.exempt ? " costs nothing (your account is exempt)."
         : Math.min(n, Number(r.included_left) || 0) >= n ? " is included in your plan (" + Number(r.included_left) + " nationwide leads left this month)."
         : (Number(r.included_left) > 0 ? ": " + Number(r.included_left) + " included in your plan, the other " + (n - Number(r.included_left)) : " costs") +
@@ -2743,17 +2744,23 @@ function openNational() {
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: nothing was added or charged."; return; }
     pull.classList.add("hidden");
-    msg.textContent = r.saved + " properties added (" + r.new_homes + " new to BAP)" + (r.charged ? ", $" + Number(r.charged).toFixed(2) + " charged" : "") +
-      ". They join the map at the next refresh (within 2 hours). Work them now:";
     out.textContent = "";
+    if (!Number(r.saved)) {   // nothing matched after the unit filter: say so plainly (nothing was added or charged)
+      msg.textContent = "None of these matched" + (Number(r.filtered_out) ? " (" + r.filtered_out + " had the wrong number of units)" : "") +
+        ", so nothing was added and nothing was charged. Try another property type or lead type.";
+      return;
+    }
+    const inPipe = Number(r.in_pipeline) || 0;
+    msg.textContent = r.saved + " properties added (" + r.new_homes + " new to BAP)" + (r.charged ? ", $" + Number(r.charged).toFixed(2) + " charged" : "") +
+      (Number(r.repeat) ? ", " + r.repeat + " you'd pulled before (no charge)" : "") + ". " +
+      (inPipe >= Number(r.saved) ? "They're saved in your pipeline, so you can come back to them any time."
+        : inPipe ? inPipe + " are saved in your pipeline. " + (r.pipeline_error || "")
+        : "They couldn't be saved to your pipeline: " + (r.pipeline_error || "unknown error") + ".") +
+      " They show on the map at the next refresh.";
     const homes = r.homes && r.homes.length ? r.homes : (r.ids || []).map((id) => ({ id }));
-    const all = el("button", { type: "button", class: "small", text: "Add all " + homes.length + " to my pipeline" });
+    const all = el("button", { type: "button", class: "small", text: "Open my pipeline" });
     const allMsg = el("span", { class: "sub", role: "status" });
-    all.onclick = async () => {
-      all.disabled = true; let ok = 0;
-      for (const h of homes) { allMsg.textContent = "Adding " + (ok + 1) + " of " + homes.length + "…"; const x = await sb.rpc("add_to_pipeline", { p_property: h.id }); if (!x.error) ok++; }
-      allMsg.textContent = ok + " added to your pipeline (already there ones are skipped).";
-    };
+    all.onclick = () => { wrap.remove(); setView("pipe"); };
     const list = el("div", { style: "display:grid;gap:6px;margin-top:8px" });
     for (const h of homes.slice(0, 250)) {
       const where2 = [h.address_line, [h.city, h.state].filter(Boolean).join(", ")].filter(Boolean).join(", ") || "Property";
@@ -3866,7 +3873,7 @@ async function loadVault() {
 let svcCache = null;
 async function renderMailSection(leadId, propertyId, dp) {
   dp.append(el("h3", { text: "Mail the owner", style: "margin-top:16px" }));
-  const svc = await servicePrices();
+  const svc = await servicePrices(); try { await biz(); } catch (e) { /* prefill is best effort */ }
   const pr = (k) => svc[k] ? " ($" + Number(svc[k].my_price).toFixed(2) + ")" : "";
   const piece = el("select", {},
     el("option", { value: "postcard_6x9", text: "6x9 postcard, handwritten style" + pr("mail_postcard_6x9") }),
@@ -3878,14 +3885,24 @@ async function renderMailSection(leadId, propertyId, dp) {
   const setup = el("div");
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
     el("label", {}, "What to send", piece), el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
-  const { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
+  let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
   const ready = (m) => m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name;
   prev.onclick = async () => {
     msg.textContent = "Building preview…";
-    const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId } });
-    if (r.error) { msg.textContent = "Couldn't preview: " + r.error.message; return; }
-    msg.textContent = r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.";
-    const w = window.open("", "_blank"); if (w) { w.document.write(r.data.front + "<hr>" + r.data.back); w.document.close(); }
+    // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
+    const w = window.open("", "_blank");
+    if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
+    const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: piece.value } });
+    if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
+    const miss = (r.data.missing || []);
+    msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
+      miss.length ? "Add your " + miss.join(" and ") + " (press Mail it, or fill in My business) so they print on the card." : ""].filter(Boolean).join(" ");
+    const html = r.data.front + "<hr>" + r.data.back;
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+    else {   // pop-ups blocked: show it right here instead
+      setup.textContent = ""; const fr = el("iframe", { style: "width:100%;height:70vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff;margin-top:8px" });
+      setup.append(fr); fr.srcdoc = html; fr.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
   const doSend = async () => {
     send.disabled = true; msg.textContent = "Adding to today's mail…";
@@ -3900,12 +3917,20 @@ async function renderMailSection(leadId, propertyId, dp) {
     // first time: collect the return address and the phone number printed on the card (never default to BAP's own)
     setup.textContent = "";
     const f = (id, label, val, ph) => el("label", {}, label, el("input", { id, value: val || "", placeholder: ph || "" }));
-    const m = mo || {};
+    const m = mo || {}; const b = bizCache || {};
+    // prefill from My business so nobody types their name and number twice
+    const ad = String(b.address || "").split(",").map((x) => x.trim()).filter(Boolean);
+    const zipSt = ad.length >= 3 ? (ad[ad.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})/) || []) : [];
+    const pre = { name: m.return_name || b.signer_name, phone: m.callback_phone || b.phone,
+      line1: m.return_line1 || (ad.length >= 3 ? ad[0] : ""), city: m.return_city || (ad.length >= 3 ? ad[ad.length - 2] : ""),
+      state: m.return_state || zipSt[1] || "", zip: m.return_zip || zipSt[2] || "" };
     setup.append(el("p", { class: "note", text: "One-time setup: this goes on every piece you mail." }),
-      el("div", { class: "grid4" }, f("mrName", "Your name (signs the card)", m.return_name), f("mrPhone", "Call/text number on the card", m.callback_phone, "(555) 555-5555"),
-        f("mrLine1", "Return street address", m.return_line1), f("mrCity", "City", m.return_city), f("mrState", "State", m.return_state, "TX"), f("mrZip", "ZIP", m.return_zip)));
+      el("div", { class: "grid4" }, f("mrName", "Your name (signs the card)", pre.name), f("mrPhone", "Call/text number on the card", pre.phone, "(555) 555-5555"),
+        f("mrLine1", "Return street address", pre.line1), f("mrCity", "City", pre.city), f("mrState", "State", pre.state, "TX"), f("mrZip", "ZIP", pre.zip)));
     const ok = el("button", { class: "primary small", type: "button", text: "Save and mail it" });
     setup.append(ok);
+    msg.textContent = "Fill in the setup below first.";
+    setup.scrollIntoView({ behavior: "smooth", block: "start" });
     ok.onclick = async () => {
       const v = (id) => $(id).value.trim();
       if (!v("mrName") || !v("mrPhone") || !v("mrLine1") || !v("mrCity") || !v("mrState") || !v("mrZip")) { msg.textContent = "Fill in every box first."; return; }
@@ -3913,7 +3938,7 @@ async function renderMailSection(leadId, propertyId, dp) {
       const r = await sb.from("org_mailing").upsert({ org_id: mem.org_id, enabled: true, practice_mode: false, return_name: v("mrName"), callback_phone: v("mrPhone"),
         return_line1: v("mrLine1"), return_city: v("mrCity"), return_state: v("mrState").toUpperCase(), return_zip: v("mrZip"), default_piece: piece.value }).select().single();
       if (r.error) { msg.textContent = /row-level|policy/i.test(r.error.message) ? "Only your team's owner or admin can set up mail." : "Couldn't save: " + r.error.message; return; }
-      Object.assign(m, r.data); setup.textContent = ""; await doSend();
+      mo = Object.assign(m, r.data); setup.textContent = ""; await doSend();
     };
   };
 }
