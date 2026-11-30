@@ -66,8 +66,12 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .bar .spacer { flex: 1; }
 .bar button { background: transparent; border: 1px solid currentColor; color: inherit; border-radius: var(--radius);
   padding: 5px 12px; cursor: pointer; }
-.bar .who { opacity: .85; font-size: 14px; }
-.views { display: flex; gap: 4px; }
+.bar .who { opacity: .85; font-size: 14px; white-space: nowrap; }
+.bar button { white-space: nowrap; }
+.views { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.views::-webkit-scrollbar { display: none; }
+@media (max-width: 1900px) { .bar .who { display: none; } }
+@media (min-width: 861px) and (max-width: 1600px) { header.bar { gap: 10px; } .bar .views button { padding: 5px 8px; } }
 .bar .views button { border-color: transparent; opacity: .8; }
 .bar .views button[aria-pressed="true"] { border-color: transparent; background: var(--tint); color: var(--brand); opacity: 1; font-weight: 600; }
 .bar .views .secStart { margin-left: 10px; position: relative; }
@@ -207,8 +211,10 @@ main.results { position: relative; padding: 0; }
 .keyfacts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .keyfacts span { background: var(--panel); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 13px; }
 .jumpbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
-.mapnote-empty { position: absolute; left: 12px; right: 12px; bottom: 64px; z-index: 3; background: var(--bg); border: 1px solid var(--line);
-  border-radius: 12px; padding: 10px 12px; font-size: 14px; box-shadow: 0 4px 14px rgba(10,20,35,.15); }
+.mapnote-empty { position: absolute; left: 12px; right: auto; max-width: min(460px, calc(100% - 84px)); bottom: 64px; z-index: 3; background: var(--bg);
+  border: 1px solid var(--line); border-radius: 12px; padding: 8px 34px 8px 12px; font-size: 14px; box-shadow: 0 4px 14px rgba(10,20,35,.15); }
+.mapnote-empty .x { position: absolute; top: 4px; right: 4px; border: 0; background: transparent; font-size: 18px; line-height: 1; padding: 4px 8px; cursor: pointer; color: var(--muted, #667); }
+.mapnote-empty .help { display: none; } .mapnote-empty.more .help { display: block; }
 .guide dt { font-weight: 700; margin-top: 10px; } .guide dd { margin: 2px 0 0; }
 .help { font-size: 12px; color: var(--muted, #667); display: block; margin-top: 2px; font-weight: 400; }
 .map-legend { position: absolute; top: 62px; left: 12px; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; max-width: 70%; }
@@ -407,6 +413,7 @@ tbody tr:last-child td { border-bottom: 0; }
     <div class="checks hidden" id="fCounties"></div>
     <h2>Lead type</h2>
     <p class="hint">Narrows the list: a lead must have every checked type. Numbers show how many are in the current map view.</p>
+    <p class="hint hidden" id="fKindsNone" style="margin:2px 0 6px">No BAP leads in this map view yet, so every count is 0.</p>
     <div class="checks" id="fKinds"></div>
     <p class="hint hidden" id="fKindsNote" style="margin-top:6px"></p>
     <h2>Owner &amp; property</h2>
@@ -1246,6 +1253,7 @@ async function updateFacets(f) {
       lab.title = dead ? "No leads in the current map view match this" : "";
     });
   }
+  if ($("fKindsNone")) $("fKindsNone").classList.toggle("hidden", !(bb && Number(data.total || 0) === 0 && !f.kinds.length && !f.flags.length));
   const flags = Object.values(data.flags || {}).reduce((a, b) => a + Number(b || 0), 0);
   $("fFlagsNone").classList.toggle("hidden", flags > 0 || checked("fFlags").length > 0);
 }
@@ -1712,6 +1720,7 @@ function mapFeatures(data) {
     return { type: "Feature", geometry: { type: "Point", coordinates: [it.lng, it.lat] }, properties: props };
   }));
 }
+let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
 async function refreshMap() {
   if (!mapReady) return;
   const f = filters();
@@ -1726,18 +1735,34 @@ async function refreshMap() {
   const n = Number(data.total || 0), active = filtersActive(f);
   $("mapCount").textContent = n.toLocaleString("en-US") + (n === 1 ? " lead" : " leads") + " in view";
   const me = $("mapEmpty");
-  if (n === 0 && !drawArea) {
-    me.textContent = "";
-    me.append(active ? "No leads match these filters here. Zoom out, or clear a filter. "
-      : "BAP's free county data doesn't cover this area yet. ",
-      el("button", { class: "primary small", type: "button", text: "Pull Nationwide leads here", onclick: () => $("natBtn").click() }),
-      el("span", { class: "help", text: "Nationwide leads cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Each property you save uses one nationwide lead from your plan." }));
+  if (n === 0 && !drawArea && !emptyNoteClosed) {
+    me.textContent = ""; me.classList.remove("more");
+    const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
+      : "BAP's free county data doesn't cover this area yet. " });
+    me.append(lead,
+      el("button", { class: "small", type: "button", text: "Check nationwide leads here (free)", onclick: () => $("natBtn").click() }),
+      el("button", { class: "ghost small", type: "button", text: "What's this?", onclick: () => me.classList.toggle("more") }),
+      el("span", { class: "help", text: "Nationwide leads cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Checking is free: you see how many there are and what adding them would cost before anything is added. Each property you add uses one nationwide lead from your plan. The Nationwide leads button at the bottom of the map does the same." }),
+      el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
     me.classList.remove("hidden");
+    if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP doesn't have " + nm + " yet. "; });
   } else me.classList.add("hidden");
   // the list always works: it shows the leads in the map view (plus any filters)
   $("listBtn").disabled = n === 0;
   $("listBtn").textContent = "Show list";
   $("listBtn").title = active ? "" : "Shows the leads in this map view. Use Filters to narrow them.";
+}
+// county name for the "not covered yet" note (free Esri lookup, cached per spot; display only, nothing stored)
+const areaNames = {};
+async function areaName(c) {
+  const k = c.lat.toFixed(2) + "," + c.lng.toFixed(2);
+  if (k in areaNames) return areaNames[k];
+  areaNames[k] = null;
+  try {
+    const a = (await (await fetch("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&location=" + c.lng + "," + c.lat)).json()).address || {};
+    if (a.Subregion && a.RegionAbbr) areaNames[k] = a.Subregion + ", " + a.RegionAbbr;
+  } catch (e) { /* keep the generic note */ }
+  return areaNames[k];
 }
 function mapCard(it) {
   const chips = el("div", { class: "chips" });
@@ -1770,7 +1795,22 @@ function showMapCard(popup) {
   popup.on("close", () => { if (mapCardOpen === popup) { mapCardOpen = null; $("mapWrap").classList.remove("card-open"); } });
   $("mapWrap").classList.add("card-open");
   popup.addTo(leadMap);
+  keepCardInView(popup);
   return popup;
+}
+// a card taller than the space above its pin used to run off the top of the map (under the top bar):
+// move the map just enough to show all of it, again when its photo loads and makes it taller
+function keepCardInView(popup) {
+  const fit = () => {
+    const box = popup.getElement && popup.getElement(); if (!box || !box.isConnected) return;
+    const m = leadMap.getContainer().getBoundingClientRect(), r = box.getBoundingClientRect(), pad = 12;
+    let dx = 0, dy = 0;
+    if (r.top < m.top + pad) dy = r.top - (m.top + pad); else if (r.bottom > m.bottom - pad) dy = Math.min(r.bottom - (m.bottom - pad), r.top - (m.top + pad));
+    if (r.left < m.left + pad) dx = r.left - (m.left + pad); else if (r.right > m.right - pad) dx = r.right - (m.right - pad);
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) leadMap.panBy([dx, dy], { duration: 250 });
+  };
+  const start = () => { fit(); if (window.ResizeObserver && popup.getElement()) { const ro = new ResizeObserver(() => fit()); ro.observe(popup.getElement()); popup.on("close", () => ro.disconnect()); } };
+  if (leadMap.isMoving()) leadMap.once("moveend", start); else requestAnimationFrame(start);
 }
 function openList() { if (mapCardOpen) mapCardOpen.remove(); listOpen = true; $("listPanel").classList.remove("hidden"); state.page = 0; search(); }
 function closeList() { listOpen = false; $("listPanel").classList.add("hidden"); }
@@ -1950,12 +1990,24 @@ async function reverseAddress(lat, lng) {
     }
     if (best && bd <= 60) return { q: [best.housenumber + " " + best.street, best.city || best.town || best.district || best.county || "", [stateCode(best.state), (best.postcode || "").slice(0, 5)].filter(Boolean).join(" ")].filter(Boolean).join(", ") };
   } catch (e) { /* fall through */ }
+  // the open map has few house numbers outside cities: Esri's address points cover most US homes (free lookup, display only)
+  try {
+    const j = await (await fetch("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/reverseGeocode?f=json&featureTypes=PointAddress&location=" + lng + "," + lat)).json();
+    const a = j.address || {}, loc = j.location || {};
+    if (a.AddNum && a.Address && loc.y != null && metersApart(lat, lng, loc.y, loc.x) <= 60) {
+      const label = [a.Address, a.City, [a.RegionAbbr, a.Postal].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      // keep Esri's spot: its street spelling can differ from the Census list (e.g. Kaighler vs Kaigler), so don't look it up again
+      return { q: label, at: { lat: loc.y, lng: loc.x, street: a.Address, city: a.City || "", state: a.RegionAbbr || "", zip: a.Postal || "",
+        county: String(a.Subregion || "").replace(/\s+(County|Parish)$/i, ""), exact: true, label } };
+    }
+    if (!near.street && a.Address) near = { street: String(a.Address).replace(/^\d+[A-Za-z]?\s+/, ""), city: a.City || "", state: a.RegionAbbr || "", zip: a.Postal || "" };
+  } catch (e) { /* fall through */ }
   return { near };
 }
-async function showPointCard(lat, lng) {
+async function showPointCard(lat, lng, tapped) {
   $("mapCount").textContent = "Finding the address here…";
   const r = await reverseAddress(lat, lng);
-  if (r.q) { $("mapQ").value = r.q; $("mapCount").textContent = ""; await showAddressCard(r.q); return; }
+  if (r.q) { $("mapQ").value = r.q; $("mapCount").textContent = ""; await showAddressCard(r.q, r.at); return; }
   const n = r.near || {};
   const tail = [n.street, n.city, [n.state, n.zip].filter(Boolean).join(" ")].filter(Boolean).join(", ");
   leadMap.flyTo({ center: [lng, lat], zoom: Math.max(leadMap.getZoom(), 17) });
@@ -1964,7 +2016,7 @@ async function showPointCard(lat, lng) {
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: tail ? "Near " + tail : "This spot" }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat, lng, address: tail });
-  box.append(el("div", { class: "sub", style: "margin:6px 0", text: "No house number on file for this exact spot. Type the number on the mailbox or door:" }));
+  box.append(el("div", { class: "sub", style: "margin:6px 0", text: "No address record for this exact spot (common for empty lots and new or rural homes). If there's a house, type the number on its mailbox or door:" }));
   const num = el("input", { type: "text", inputmode: "numeric", placeholder: "House #", style: "width:90px" });
   const go = el("button", { class: "primary small", type: "button", text: "Look it up" });
   const run = () => { const v = num.value.trim(); if (!v) { num.focus(); return; } const q = v + " " + (tail || ""); $("mapQ").value = q; showAddressCard(q); };
@@ -1973,7 +2025,7 @@ async function showPointCard(lat, lng) {
   box.append(el("div", { class: "row2", style: "margin-top:6px" },
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.google.com/maps/search/?api=1&query=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Google Maps" })));
-  box.append(el("div", { class: "sub", style: "margin-top:6px", text: "Tip: you can also tap any house on the map." }));
+  if (!tapped) box.append(el("div", { class: "sub", style: "margin-top:6px", text: "Tip: you can also tap any house on the map." }));
   $("mapCount").textContent = "";
   if (d4dPopup) d4dPopup.remove();
   d4dPopup = showMapCard(new maplibregl.Popup({ offset: 28, maxWidth: "300px" }).setLngLat([lng, lat]).setDOMContent(box));
@@ -2000,20 +2052,38 @@ async function geocodeAddress(q) {
         label: [street, city, [state, zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") };
     }
   } catch (e) { /* fall through to the backup */ }
-  // 2) backup map search; reject results on a different street than the one typed
+  // 2) Esri's address points: knows most US homes and forgives spelling ("McClendon St" finds "504 McLendon").
+  //    Free lookup, used to show the spot; a city or ZIP-level answer still lands the map there, marked approximate.
+  let rough = null;
+  try {
+    const j = await (await fetch("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&countryCode=USA" +
+      "&outFields=Addr_type,AddNum,StAddr,City,Subregion,RegionAbbr,Postal&SingleLine=" + encodeURIComponent(q))).json();
+    const c = (j.candidates || [])[0];
+    if (c && c.location && c.score >= 80) {
+      const t = c.attributes || {}, house = ["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt"].includes(t.Addr_type);
+      const street = house ? (t.StAddr || String(c.address).split(",")[0]) : "";
+      const out = { lat: c.location.y, lng: c.location.x, street, city: t.City || "", state: t.RegionAbbr || "", zip: t.Postal || "",
+        county: String(t.Subregion || "").replace(/\s+(County|Parish)$/i, ""), exact: house,
+        label: house ? [street, t.City, [t.RegionAbbr, t.Postal].filter(Boolean).join(" ")].filter(Boolean).join(", ") : String(c.address) };
+      if (house) return out;
+      rough = out;
+    }
+  } catch (e) { /* fall through */ }
+  // 3) backup map search; a result on a different street than the one typed only counts as an approximate spot
   try {
     const r = await fetch("https://photon.komoot.io/api/?limit=1&lang=en&q=" + encodeURIComponent(q));
     const j = await r.json();
     const f = (j.features || [])[0];
     const word = (String(q).match(/^\s*\d+[A-Za-z]?\s+(?:[NSEW]\.?\s+)?([A-Za-z0-9]+)/) || [])[1];
     const got = ((f && f.properties && (f.properties.street || f.properties.name)) || "").toLowerCase();
-    if (f && word && got && !got.includes(word.toLowerCase())) return null;
-    return parsePhoton(f, q);
-  } catch (e) { return null; }
+    const a = parsePhoton(f, q);
+    if (a && word && got && !got.includes(word.toLowerCase())) return rough || { ...a, exact: false, label: String(q) };
+    return a || rough;
+  } catch (e) { return rough; }
 }
 let d4dMarker = null, d4dPopup = null;
-async function showAddressCard(q) {
-  const a = await geocodeAddress(q);
+async function showAddressCard(q, known) {
+  const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
   leadMap.flyTo({ center: [a.lng, a.lat], zoom: 17 });
   if (d4dMarker) d4dMarker.remove();
@@ -2025,7 +2095,7 @@ async function showAddressCard(q) {
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
-  if (!a.exact) box.append(el("div", { class: "sub", text: "Approximate location (street-level match)." }));
+  if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
   if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
     (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
   else box.append(el("div", { class: "sub", style: "margin:6px 0", text: "Not on BAP's distress lists yet." }));
@@ -2115,11 +2185,13 @@ function initDrawLayers() {
       "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"], 0, "rgba(42,120,214,0)", 0.2, "#7fb3e8", 0.45, "#f2c14e", 0.7, "#e07b00", 1, "#b42318"] } }, "clusters");
   // driving for dollars: tap any house (zoomed in, not on a lead pin) to look it up
   leadMap.on("click", (e) => {
-    if (drawing || leadMap.getZoom() < 15) return;
+    if (drawing) return;
     let onPin = [];
-    try { onPin = leadMap.queryRenderedFeatures(e.point, { layers: ["pins", "clusters"].filter((l) => leadMap.getLayer(l)) }); } catch (x) { /* no pin layers */ }
+    try { onPin = leadMap.queryRenderedFeatures(e.point, { layers: ["pins", "clusters", "groups", "group-count"].filter((l) => leadMap.getLayer(l)) }); } catch (x) { /* no pin layers */ }
     if (onPin.length) return;
-    showPointCard(e.lngLat.lat, e.lngLat.lng);
+    // any house in the country: from a town view, zoom in on the tap so the member can pick the house
+    if (leadMap.getZoom() < 15) { if (leadMap.getZoom() >= 11) { leadMap.flyTo({ center: e.lngLat, zoom: 17 }); $("mapCount").textContent = "Tap the house you want"; } return; }
+    showPointCard(e.lngLat.lat, e.lngLat.lng, true);
   });
   leadMap.on("click", (e) => {
     if (!drawing) return;
