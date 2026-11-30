@@ -1037,7 +1037,8 @@ document.getElementById("authTitle")?.before(BAPInstall.button());
 const KINDS = {
   pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale", tax_delinquent: "Tax delinquent",
   tax_sale: "Tax sale", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
-  other: "Unregistered rental", obituary_no_probate: "Owner deceased"
+  other: "Unregistered rental", obituary_no_probate: "Owner deceased",
+  owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
 const FLAGS = { absentee: "Absentee owner", out_of_state: "Out-of-state owner", senior: "Senior (65+)",
   corporate: "Company-owned", homestead: "Owner lives there", land: "Vacant land (no building)" };   // high equity returns once equity estimates are loaded
@@ -1686,6 +1687,7 @@ async function renderPublicDeal(slug) {
 /* ---------- map-first leads (PropStream / Zillow pattern) ---------- */
 const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf",
   code_violation: "#2a78d6", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
+const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
 const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
 function mapArgs(f) {
@@ -1698,14 +1700,17 @@ function mapArgs(f) {
 }
 function shortMoney(v) { if (v == null) return ""; const n = Number(v); return n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1000) + "K"; }
 function mapFeatures(data) {
-  return (data.items || []).map((it) => {
+  // homes BAP can only place in their county: one dashed marker per county with the count (never fake pins)
+  const groups = (data.groups || []).map((g) => ({ type: "Feature", geometry: { type: "Point", coordinates: [g.lng, g.lat] },
+    properties: { t: "g", n: g.n, county: g.county, state: g.state, label: "~" + (g.n >= 1000 ? (g.n / 1000).toFixed(g.n >= 10000 ? 0 : 1) + "K" : String(g.n)) } }));
+  return groups.concat((data.items || []).map((it) => {
     const kind = (it.k && (Array.isArray(it.k) ? it.k[0] : it.k)) || "owner";
     const col = KIND_COLORS[kind] || KIND_COLORS.owner;
     const props = data.mode === "clusters"
       ? { t: "c", n: it.n, col, label: it.n >= 1000 ? (it.n / 1000).toFixed(it.n >= 10000 ? 0 : 1) + "K" : String(it.n) }
-      : { t: "p", id: it.id, col, label: it.v ? shortMoney(it.v) : (it.s != null ? "BAP score " + it.s : ""), raw: JSON.stringify(it) };
+      : { t: "p", id: it.id, col, ap: it.ap ? 1 : 0, label: it.v ? shortMoney(it.v) : (it.s != null ? "BAP score " + it.s : ""), raw: JSON.stringify(it) };
     return { type: "Feature", geometry: { type: "Point", coordinates: [it.lng, it.lat] }, properties: props };
-  });
+  }));
 }
 async function refreshMap() {
   if (!mapReady) return;
@@ -1745,7 +1750,18 @@ function mapCard(it) {
     el("div", { class: "sub", text: [it.c, it.o ? "Owner: " + title(it.o) : null].filter(Boolean).join(" · ") }),
     chips,
     el("div", { class: "sub", text: [it.v ? "County value " + money(it.v) : null, it.sale ? "Auction " + it.sale : null].filter(Boolean).join(" · ") }),
+    it.ap ? el("div", { class: "sub approx-note", text: "Approximate spot: placed in " + (APPROX_LABEL[it.ap] || "its area") + " until the exact address is found." }) : "",
     el("div", { class: "row2" }, open));
+}
+function groupCard(p) {
+  const show = el("button", { class: "primary small", type: "button", text: "Show them in the list" });
+  show.onclick = () => openList();
+  const n = Number(p.n || 0);
+  return el("div", { class: "mapcard" },
+    el("div", { class: "addr", text: n.toLocaleString("en-US") + (n === 1 ? " home" : " homes") + " in " + (p.county || "this") + " County" }),
+    el("div", { class: "sub", text: "The county record doesn't give enough of the address to place " + (n === 1 ? "it" : "them") + " on the map yet. " +
+      (n === 1 ? "It's" : "They're") + " in the counts and the list, and move to an exact pin once the address is matched." }),
+    el("div", { class: "row2" }, show));
 }
 let mapCardOpen = null;
 function showMapCard(popup) {
@@ -1764,6 +1780,8 @@ function initMap() {
   const leg = $("mapLegend");
   for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "code_violation", "owner"])
     leg.append(el("span", {}, el("i", { style: "background:" + KIND_COLORS[k] }), k === "owner" ? "Owner signals" : KINDS[k]));
+  leg.append(el("span", { title: "Placed at its zip code or city until the exact address is matched" },
+    el("i", { style: "background:#fff;box-shadow:inset 0 0 0 2px #64748b" }), "Approximate spot"));
   const startMarket = MARKETS[(() => { try { return localStorage.getItem("bapMarket"); } catch (e) { return null; } })() || ""];
   leadMap = new maplibregl.Map({ container: "map", style: "https://tiles.openfreemap.org/styles/liberty",
     center: [-96.95, 32.82], zoom: 8.3, attributionControl: { compact: true },
@@ -1778,18 +1796,31 @@ function initMap() {
     leadMap.addLayer({ id: "cluster-count", type: "symbol", source: "leads", filter: ["==", ["get", "t"], "c"],
       layout: { "text-field": ["get", "label"], "text-size": 12, "text-font": ["Noto Sans Bold"], "text-allow-overlap": true },
       paint: { "text-color": "#fff" } });
+    leadMap.addLayer({ id: "groups", type: "circle", source: "leads", filter: ["==", ["get", "t"], "g"],
+      paint: { "circle-color": "#ffffff", "circle-opacity": 0.9, "circle-stroke-color": "#64748b", "circle-stroke-width": 2,
+        "circle-radius": ["interpolate", ["linear"], ["get", "n"], 1, 14, 50, 18, 500, 24, 5000, 30] } });
+    leadMap.addLayer({ id: "group-count", type: "symbol", source: "leads", filter: ["==", ["get", "t"], "g"],
+      layout: { "text-field": ["get", "label"], "text-size": 12, "text-font": ["Noto Sans Bold"], "text-allow-overlap": true },
+      paint: { "text-color": "#334155" } });
+    // approximate spots (zip or city) are hollow rings in the lead type's color; exact pins are solid dots
     leadMap.addLayer({ id: "pins", type: "circle", source: "leads", filter: ["==", ["get", "t"], "p"],
-      paint: { "circle-color": ["get", "col"], "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 5, 16, 8],
-        "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+      paint: { "circle-color": ["case", ["==", ["get", "ap"], 1], "#ffffff", ["get", "col"]],
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 5, 16, 8],
+        "circle-stroke-color": ["case", ["==", ["get", "ap"], 1], ["get", "col"], "#fff"],
+        "circle-stroke-width": ["case", ["==", ["get", "ap"], 1], 2.5, 2] } });
     leadMap.addLayer({ id: "pin-label", type: "symbol", source: "leads", filter: ["==", ["get", "t"], "p"], minzoom: 14,
       layout: { "text-field": ["get", "label"], "text-size": 11, "text-offset": [0, 1.3], "text-anchor": "top", "text-font": ["Noto Sans Bold"] },
       paint: { "text-color": "#16202b", "text-halo-color": "#fff", "text-halo-width": 1.5 } });
-    for (const id of ["clusters", "pins"]) {
+    for (const id of ["clusters", "pins", "groups"]) {
       leadMap.on("mouseenter", id, () => { leadMap.getCanvas().style.cursor = "pointer"; });
       leadMap.on("mouseleave", id, () => { leadMap.getCanvas().style.cursor = ""; });
     }
     initDrawLayers();
     leadMap.on("click", "clusters", (e) => drawing || leadMap.easeTo({ center: e.features[0].geometry.coordinates, zoom: leadMap.getZoom() + 2 }));
+    leadMap.on("click", "groups", (e) => {
+      if (drawing) return;
+      showMapCard(new maplibregl.Popup({ offset: 12, maxWidth: "300px" }).setLngLat(e.features[0].geometry.coordinates).setDOMContent(groupCard(e.features[0].properties)));
+    });
     leadMap.on("click", "pins", (e) => {
       if (drawing) return;
       const it = JSON.parse(e.features[0].properties.raw);
@@ -1798,9 +1829,9 @@ function initMap() {
     leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters()); if (listOpen) { state.page = 0; search(); } }, 300); });
     mapReady = true; refreshMap(); updateFacets(filters());
     sb.rpc("map_coverage").then(({ data }) => {
-      if (data && data.leads && data.mapped < data.leads) {
-        $("mapNote").textContent = Number(data.mapped).toLocaleString("en-US") + " of " + Number(data.leads).toLocaleString("en-US") +
-          " leads are on the map so far. The rest are being placed nightly; filters and the list include all of them.";
+      if (data && data.leads && data.approx > 0) {
+        $("mapNote").textContent = Number(data.approx).toLocaleString("en-US") + " of " + Number(data.leads).toLocaleString("en-US") +
+          " leads don't have an exact map spot yet. They show as hollow rings at their zip or city, or as a dashed count for their county, and move to an exact pin as addresses are matched.";
         $("mapNote").classList.remove("hidden"); setTimeout(() => $("mapNote").classList.add("hidden"), 12000);
       }
     });
@@ -1820,6 +1851,8 @@ window.addEventListener("popstate", (e) => {
 $("guideBtn").onclick = openGuide;
 function openGuide() {
   const g = [["Map pins and colors", "Each pin is a property with a public distress signal. The color is the lead type (see the legend). Tap a pin for a card, then Open for the full lead."],
+    ["Hollow rings and county counts", "A hollow ring is a lead BAP has placed at its zip code or city because the exact address hasn't been matched yet. A white circle with a ~ count is leads BAP can only place in their county; tap it to see them in the list. They all count in filters and the list, and move to an exact pin once matched."],
+    ["No filing yet", "Leads with no public filing (no foreclosure, tax, code or probate record), only owner signals such as absentee, out-of-state, senior or company-owned. Pick it under lead type to see just these."],
     ["Heat map", "Switches pins to a heat layer: brighter areas have more distressed properties. Use it to pick neighborhoods, then switch back to pins to open leads."],
     ["Filters", "Pick a county, lead type, owner signals, auction date, price and minimum score, then tap Show results. With a county picked, Show list searches the whole county, not just the map view."],
     ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you pick a type too."],
