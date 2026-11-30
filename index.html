@@ -618,6 +618,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="toolbar"><span class="count">Account</span><span class="spacer"></span></div>
   <div class="panel" id="acctSign" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
   <div class="panel" id="acctHelp" style="margin-bottom:12px">
     <h3 style="margin:0 0 6px">Help &amp; legal</h3>
@@ -2491,6 +2492,7 @@ async function renderAccount() {
   box.append(el("div", { class: "sub", style: "margin:0 0 4px", text: "Change password" }), grid, msg, el("div", { style: "margin-top:10px" }, out));
   alertsToggle(box, user.id);
   countiesPanel(user.id);
+  outreachPanel();
   ambassadorPanels(box);
   loadBilling();
 }
@@ -3134,6 +3136,104 @@ const DIAL_TERMS = "BAP gives you tools to organize and place calls. You are res
   "BAP checks the Do Not Call flags it has and blocks calls outside 9am to 8pm, Monday to Saturday, in the seller's time zone, but it cannot verify permission and does not give legal advice. " +
   "Never call anyone who asks you to stop. BAP is not responsible for the calls you make.";
 let bapOwnerP = null;
+/* ---------- calling and texting terms: one checkbox per company (owner or admin), logged with time, IP and browser ----------
+   Needs migration 080. Until it's in, my_outreach_status errors and the old one-line terms above still apply. */
+async function outreachTermsForm(onDone, focusState) {
+  const r = await sb.rpc("my_outreach_status");
+  const st = r.data;
+  const box = el("div", { class: "panel", style: "margin-top:6px;padding:10px;width:100%" });
+  if (r.error || !st) { box.append(el("p", { class: "msg err", text: rpcErr(r) || "Couldn't load the terms." })); return box; }
+  if (st.suspended) { box.append(el("p", { class: "msg err", text: "Calling and texting are suspended for your account. Contact BAP." })); return box; }
+  if (!st.can_manage) { box.append(el("p", { class: "sub", text: "Your company's owner or an admin needs to accept the calling and texting terms in Account first." })); return box; }
+  const kinds = { call: el("input", { type: "checkbox", checked: true }), sms: el("input", { type: "checkbox" }) };
+  if ((st.kinds || []).includes("sms")) kinds.sms.checked = true;
+  const states = (st.registration_states || []).map((x) => {
+    const cb = el("input", { type: "checkbox" });
+    cb.checked = (st.registered_states || []).includes(x.state);
+    const num = el("input", { type: "text", maxlength: "60", placeholder: "Registration number (optional)", style: "max-width:220px" });
+    return { state: x.state, cb, num, row: el("label", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" + (x.state === focusState ? ";font-weight:600" : "") }, cb, el("span", { text: x.state }), num) };
+  });
+  const agree = el("input", { type: "checkbox" });
+  const save = el("button", { class: "primary small", type: "button", text: "Accept and unlock" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const terms = el("details", {}, el("summary", { text: "Read the full terms (version " + st.terms_version + ")" }),
+    el("pre", { style: "white-space:pre-wrap;font:inherit;font-size:13px;margin:6px 0", text: st.terms }));
+  box.append(el("b", { text: "Calling and texting terms" }),
+    el("p", { class: "sub", text: "You decide whom to call or text, and you're responsible for following the law when you do. BAP still blocks numbers on Do Not Call lists, people who said stop, TCPA litigators, and calls or texts outside the seller's local hours." }),
+    terms,
+    el("div", { class: "row2", style: "gap:14px;margin:6px 0" }, el("label", {}, kinds.call, " Calls"), el("label", {}, kinds.sms, " Texts")),
+    states.length ? el("p", { class: "sub", style: "margin:6px 0 2px", text: "These states require telemarketing registration. Tick each one you're registered or exempt in. You can't call or text a state you leave unticked." }) : null,
+    ...states.map((x) => x.row),
+    el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, agree,
+      el("span", { text: "I accept these terms. I'm responsible for my calls and texts, including Do Not Call, consent, STOP requests and state registration." })),
+    el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
+  save.onclick = async () => {
+    const k = Object.keys(kinds).filter((x) => kinds[x].checked);
+    if (!k.length) { msg.textContent = "Pick calls, texts or both."; return; }
+    if (!agree.checked) { msg.textContent = "Check the box to accept."; return; }
+    save.disabled = true; msg.textContent = "Saving…";
+    const regs = {}; states.forEach((x) => { if (x.cb.checked && x.num.value.trim()) regs[x.state] = x.num.value.trim(); });
+    const res = await sb.rpc("outreach_attest", { p_kinds: k, p_registered_states: states.filter((x) => x.cb.checked).map((x) => x.state), p_registrations: regs, p_agree: true });
+    save.disabled = false;
+    if (res.error) { msg.textContent = rpcErr(res); return; }
+    if (onDone) onDone();
+  };
+  return box;
+}
+async function outreachPanel() {
+  const host = $("acctOutreach"); if (!host) return;
+  const r = await sb.rpc("my_outreach_status");
+  if (r.error || !r.data) { host.classList.add("hidden"); return; }
+  const st = r.data; host.textContent = ""; host.classList.remove("hidden");
+  host.append(el("h3", { style: "margin:0 0 6px", text: "Calling and texting" }));
+  if (st.suspended) { host.append(el("p", { class: "msg err", text: "Suspended for your account. Contact BAP." })); return; }
+  if (!st.attested) {
+    host.append(el("p", { class: "sub", text: "Accept the terms once to call sellers from your phone and text sellers who gave you permission." }));
+    if (st.can_manage) host.append(await outreachTermsForm(() => outreachPanel()));
+    else host.append(el("p", { class: "sub", text: "Ask your company's owner or an admin to accept them." }));
+    return;
+  }
+  host.append(el("p", { class: "sub", text: "On for " + (st.kinds || []).map((k) => (k === "sms" ? "texts" : "calls")).join(" and ") +
+    ((st.registered_states || []).length ? ". Registered or exempt in " + st.registered_states.join(", ") : "") + ". Accepted " + when(st.accepted_at) + "." }));
+  if (st.can_manage) {
+    const edit = el("button", { class: "small", type: "button", text: "Change" });
+    const off = el("button", { class: "small", type: "button", text: "Turn off" });
+    edit.onclick = async () => { edit.remove(); host.append(await outreachTermsForm(() => outreachPanel())); };
+    off.onclick = async () => { off.disabled = true; const x = await sb.rpc("outreach_revoke"); if (x.error) { off.disabled = false; return; } outreachPanel(); };
+    host.append(el("div", { class: "row2", style: "gap:8px" }, edit, off));
+  }
+  if (!(st.kinds || []).includes("sms") || !st.can_manage) return;
+  // texts go out from the member's own Twilio account and number, never BAP's
+  const tw = el("div", { class: "panel", style: "margin-top:10px;padding:10px" });
+  tw.append(el("b", { text: "Your texting number" }),
+    el("p", { class: "sub", text: st.own_twilio ? "Texts go out from your Twilio number " + (st.texting_from || "") + "." :
+      "Texts go out from your own Twilio account, so carrier rules and fees are yours. Paste your Account SID, Auth Token and texting number from twilio.com/console." }));
+  const sid = el("input", { type: "text", placeholder: "Account SID (starts with AC)", autocomplete: "off" });
+  const tok = el("input", { type: "password", placeholder: "Auth Token", autocomplete: "new-password" });
+  const num = el("input", { type: "tel", placeholder: "Texting number, e.g. (214) 555-0100", value: st.texting_from || "" });
+  const saveTw = el("button", { class: "small" + (st.own_twilio ? "" : " primary"), type: "button", text: st.own_twilio ? "Replace" : "Save" });
+  const m2 = el("span", { class: "sub", role: "status" });
+  saveTw.onclick = async () => {
+    saveTw.disabled = true; m2.textContent = "Saving…";
+    const x = await sb.rpc("save_my_twilio", { p_sid: sid.value.trim(), p_token: tok.value.trim(), p_from: num.value });
+    saveTw.disabled = false; tok.value = "";
+    if (x.error) { m2.textContent = rpcErr(x); return; }
+    outreachPanel();
+  };
+  tw.append(el("div", { style: "display:grid;gap:6px;max-width:360px" }, sid, tok, num), el("div", { class: "row2", style: "margin-top:6px;gap:8px" }, saveTw, m2));
+  if (st.own_twilio) {
+    const live = el("button", { class: "small" + (st.texting_live ? "" : " primary"), type: "button", text: st.texting_live ? "Switch to practice" : "Start sending real texts" });
+    live.onclick = async () => {
+      live.disabled = true;
+      const x = await sb.rpc("set_my_texting_live", { p_live: !st.texting_live });
+      live.disabled = false;
+      if (x.error) { m2.textContent = rpcErr(x); return; }
+      outreachPanel();
+    };
+    tw.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: st.texting_live ? "Real texts are on." : "Practice mode: texts are written and logged, nothing is sent." }), live);
+  }
+  host.append(tw);
+}
 const isBapOwner = () => (bapOwnerP = bapOwnerP || sb.rpc("is_bap_owner").then((r) => r.data === true).catch(() => false));
 function callRow(ph) {
   const frag = document.createDocumentFragment();
@@ -3164,13 +3264,34 @@ function callRow(ph) {
     if (via === "bap") { const r = await sb.functions.invoke("crm-dial", { body: { point_id: ph.id } }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't start the call." }; }
     else { const r = await sb.rpc("dial_check", { p_point: ph.id }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't check the rules." }; }
     callBtn.disabled = bapBtn.disabled = false;
-    if (d.needs_terms) { msg.textContent = ""; showTerms(() => run(via)); return; }
+    if (d.needs_terms || d.needs_registration) {
+      msg.className = "sub"; msg.textContent = d.needs_registration ? d.reason : "";
+      if (d.needs_terms && !(await sb.rpc("my_outreach_status")).data) { showTerms(() => run(via)); return; }   // before migration 080
+      termsBox.textContent = ""; termsBox.append(await outreachTermsForm(() => { termsBox.textContent = ""; run(via); }, d.state)); return;
+    }
+    if (d.needs_scrub) {
+      msg.className = "sub"; msg.textContent = "Checking the Do Not Call lists…";
+      const x = await sb.functions.invoke("dnc-scrub", { body: { point_id: ph.id } });
+      const y = x.data || {};
+      if (!y.ok) { msg.className = "msg err"; msg.textContent = y.reason || "Couldn't check the Do Not Call lists. Try again later."; return; }
+      if (y.callable === false) { msg.className = "msg err"; msg.textContent = "This number is on a Do Not Call list or flagged as a TCPA litigator. Use mail instead."; return; }
+      return run(via);
+    }
     if (d.ok === false) { msg.className = "msg err"; msg.textContent = d.reason || "This number can't be called right now."; return; }
     if (via === "bap") { msg.className = "msg"; msg.textContent = d.message || (d.practice ? "Practice mode: nothing was dialed." : "Calling your cell now."); return; }
-    msg.textContent = ""; openExternal("tel:" + String(ph.value).replace(/[^\d+]/g, ""));
+    msg.textContent = ""; sb.rpc("tap_call_log", { p_point: ph.id }).then(() => null, () => null);
+    openExternal("tel:" + String(ph.value).replace(/[^\d+]/g, ""));
   };
   callBtn.onclick = () => run("tap"); bapBtn.onclick = () => run("bap");
-  box.append(callBtn, bapBtn, msg, termsBox); frag.append(box); return frag;
+  const stopBtn = el("button", { class: "small", type: "button", text: "They asked me to stop" });
+  stopBtn.onclick = async () => {
+    if (!confirm("Mark " + ph.value + " as do not contact? BAP will block calls and texts to it.")) return;
+    stopBtn.disabled = true;
+    const x = await sb.rpc("mark_do_not_contact", { p_point: ph.id, p_note: null });
+    if (x.error) { stopBtn.disabled = false; msg.className = "msg err"; msg.textContent = rpcErr(x) || "Couldn't save that."; return; }
+    box.textContent = ""; box.append(el("span", { class: "sub", text: "Marked do not contact. Calls and texts to this number are blocked." }));
+  };
+  box.append(callBtn, bapBtn, stopBtn, msg, termsBox); frag.append(box); return frag;
 }
 
 /* ---------- list dialer: "Call my list" (owner only for now) ----------
