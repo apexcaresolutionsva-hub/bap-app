@@ -617,6 +617,7 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="pipe hidden" id="acct" aria-label="Account">
   <div class="toolbar"><span class="count">Account</span><span class="spacer"></span></div>
   <div class="panel" id="acctSign" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
   <div class="panel" id="acctHelp" style="margin-bottom:12px">
     <h3 style="margin:0 0 6px">Help &amp; legal</h3>
@@ -2489,6 +2490,7 @@ async function renderAccount() {
   const grid = el("div", { class: "row2", style: "flex-wrap:wrap;gap:8px" }); grid.append(p1, p2, save);
   box.append(el("div", { class: "sub", style: "margin:0 0 4px", text: "Change password" }), grid, msg, el("div", { style: "margin-top:10px" }, out));
   alertsToggle(box, user.id);
+  countiesPanel(user.id);
   ambassadorPanels(box);
   loadBilling();
 }
@@ -2505,6 +2507,140 @@ async function alertsToggle(box, uid) {
   };
   box.append(el("div", { style: "margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, on,
     el("label", { for: "alertDaily", text: "Email me once a day when a lead in my pipeline gets a new distress signal" }), note));
+}
+// "Your counties": daily new-filing email, founding county seats, and mail autopilot (BAP proposes houses, you approve).
+// Needs database migration 079. If it isn't there yet, the panel stays hidden.
+const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_delinquent", "probate", "obituary_no_probate", "vacant"];
+async function countiesPanel(uid) {
+  const host = $("acctCounties"); if (!host) return;
+  const { data: rows, error } = await sb.rpc("my_county_preview");
+  if (error) { host.classList.add("hidden"); return; }
+  host.classList.remove("hidden"); host.textContent = "";
+  const { data: mem } = await sb.from("org_members").select("org_id, role").eq("user_id", uid).limit(1).maybeSingle();
+  const canEdit = mem && (mem.role === "owner" || mem.role === "admin");
+  const msg = el("p", { class: "sub", role: "status" });
+  const say = (t, bad) => { msg.className = bad ? "msg err" : "sub"; msg.textContent = t || ""; };
+  host.append(el("h3", { style: "margin:0 0 6px", text: "Your counties" }),
+    el("p", { class: "sub", style: "margin:0 0 10px", text: "Pick the counties you buy in. BAP emails you once a day with the new filings there, sale dates first. Hold a county as a founding member and no other BAP member can mail sellers there." }));
+
+  // the counties you watch
+  const list = el("div");
+  for (const r of rows || []) {
+    const st = await sb.rpc("county_seat_status", { p_state: r.state, p_county: r.county });
+    const seat = (st && st.data) || {};
+    const line = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px" },
+      el("b", { text: r.county + ", " + r.state }),
+      el("span", { class: "sub", text: r.new_7d + " new this week · " + r.upcoming_sales + (r.upcoming_sales === 1 ? " sale" : " sales") + " in the next 60 days" }));
+    if (seat.mine) line.append(el("span", { class: "badge", text: "Your county" }));
+    else if (seat.taken) line.append(el("span", { class: "badge warn", text: "Held by another member" }));
+    if (canEdit && !seat.taken) {
+      const claim = el("button", { class: "small", type: "button", text: "Hold this county" });
+      claim.onclick = async () => {
+        say("Saving…"); const r2 = await sb.rpc("claim_county_seat", { p_state: r.state, p_county: r.county });
+        if (r2.error || (r2.data && r2.data.ok === false)) return say(rpcErr(r2) || r2.data.error, true);
+        countiesPanel(uid);
+      };
+      line.append(claim);
+    }
+    if (canEdit && seat.mine) {
+      const rel = el("button", { class: "ghost small", type: "button", text: "Let it go" });
+      rel.onclick = async () => {
+        if (!confirm("Let go of " + r.county + " County? Another member could then hold it.")) return;
+        const r2 = await sb.rpc("release_county_seat", { p_state: r.state, p_county: r.county });
+        if (r2.error) return say(rpcErr(r2), true); countiesPanel(uid);
+      };
+      line.append(rel);
+    }
+    const stop = el("button", { class: "ghost small", type: "button", text: "Stop emails" });
+    stop.onclick = async () => {
+      const r2 = await sb.from("county_watch").delete().eq("user_id", uid).eq("state", r.state).eq("county", r.county);
+      if (r2.error) return say(rpcErr(r2), true); countiesPanel(uid);
+    };
+    line.append(stop); list.append(line);
+  }
+  if (!(rows || []).length) list.append(el("p", { class: "empty", text: "No counties yet. Add the first one below." }));
+  host.append(list);
+
+  // add a county
+  const { data: all } = await sb.rpc("lead_counties");
+  const dl = el("datalist", { id: "acctCountyList" });
+  for (const c of all || []) dl.append(el("option", { value: c.county + ", " + c.states }));
+  const pick = el("input", { type: "search", list: "acctCountyList", placeholder: "Type a county, like Tarrant", "aria-label": "Add a county", autocomplete: "off" });
+  const cv = el("input", { type: "checkbox", id: "acctWatchCv" });
+  const add = el("button", { class: "primary small", type: "button", text: "Add county" });
+  add.onclick = async () => {
+    const hit = (all || []).find((c) => (c.county + ", " + c.states).toLowerCase() === pick.value.trim().toLowerCase());
+    if (!hit) return say("Pick a county from the list.", true);
+    const [state, county] = String(hit.value).split("|");
+    const kinds = cv.checked ? null : WATCH_KINDS;
+    const r2 = await sb.from("county_watch").upsert({ user_id: uid, state, county, kinds });
+    if (r2.error) return say(rpcErr(r2), true); countiesPanel(uid);
+  };
+  host.append(dl, el("div", { class: "row2", style: "flex-wrap:wrap;gap:8px;align-items:center" }, pick, add),
+    el("div", { style: "margin:6px 0 0;display:flex;gap:6px;align-items:center" }, cv, el("label", { for: "acctWatchCv", class: "sub", text: "Include code violations (many per day in big cities)" })));
+
+  // mail autopilot (owners and admins of a paying or comped account)
+  if (canEdit) {
+    const { data: ap } = await sb.from("mail_autopilot").select("*").eq("org_id", mem.org_id).maybeSingle();
+    const a = ap || { enabled: false, live: false, monthly_cap: 100, piece: "postcard_6x9", followup_days: 21 };
+    const on = el("input", { type: "checkbox", id: "apOn" }); on.checked = !!a.enabled;
+    const cap = el("input", { type: "number", min: "1", max: "2000", value: String(a.monthly_cap), style: "width:90px", "aria-label": "Most pieces a month" });
+    const piece = el("select", { "aria-label": "Mail piece" });
+    for (const [v, t] of [["postcard_6x9", "6x9 postcard"], ["postcard_4x6", "4x6 postcard"], ["letter", "Letter"]]) {
+      const o = el("option", { value: v, text: t }); if (v === a.piece) o.selected = true; piece.append(o);
+    }
+    const fu = el("input", { type: "number", min: "7", max: "90", value: String(a.followup_days), style: "width:70px", "aria-label": "Days until the follow-up" });
+    const save = el("button", { class: "small", type: "button", text: "Save mail settings" });
+    save.onclick = async () => {
+      const r2 = await sb.rpc("save_mail_autopilot", { p_enabled: on.checked, p_kinds: null, p_monthly_cap: Number(cap.value) || 100, p_piece: piece.value, p_followup_days: Number(fu.value) || 21 });
+      if (r2.error) return say(rpcErr(r2), true); say("Saved."); countiesPanel(uid);
+    };
+    host.append(el("h4", { style: "margin:14px 0 6px", text: "Mail autopilot" }),
+      el("p", { class: "sub", style: "margin:0 0 6px", text: "In the counties you hold, BAP picks the houses worth mailing, timed so the card lands before the sale. You approve every house before anything is mailed. Each approved house gets a card now and a follow-up later, with your name and call-back number." }),
+      el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap" }, on, el("label", { for: "apOn", text: "Suggest houses to mail" }),
+        el("span", { class: "sub", text: "Up to" }), cap, el("span", { class: "sub", text: "a month," }), piece, el("span", { class: "sub", text: "follow-up after" }), fu, el("span", { class: "sub", text: "days" }), save));
+    if (!a.live) host.append(el("p", { class: "sub", style: "margin:6px 0 0", text: "BAP hasn't switched mail on for your account yet. You can review and approve houses now, and they'll be mailed once it's on." }));
+
+    // proposals
+    if (a.enabled) {
+      const find = el("button", { class: "small", type: "button", text: "Find houses to mail" });
+      find.onclick = async () => {
+        say("Looking…"); const r2 = await sb.rpc("mail_autopilot_plan", { p_org: mem.org_id });
+        if (r2.error) return say(rpcErr(r2), true);
+        const n = (r2.data && r2.data.proposed) || 0; say(n ? n + " new " + (n === 1 ? "house" : "houses") + " to review." : "Nothing new right now."); drawProps();
+      };
+      const pbox = el("div", { style: "margin-top:8px" });
+      host.append(el("div", { style: "margin-top:10px" }, find), pbox);
+      const drawProps = async () => {
+        const r2 = await sb.rpc("my_mail_proposals", { p_limit: 200 }); pbox.textContent = "";
+        const ps = (r2.data || []).filter((p) => p.status === "proposed");
+        const done = (r2.data || []).length - ps.length;
+        if (!ps.length) { pbox.append(el("p", { class: "sub", text: done ? done + " approved so far. No houses waiting for you." : "No houses waiting for you." })); return; }
+        const boxes = [];
+        for (const p of ps) {
+          const c = el("input", { type: "checkbox", checked: "" }); c.dataset.id = p.id; boxes.push(c);
+          pbox.append(el("label", { style: "display:flex;gap:8px;align-items:baseline;margin:0 0 4px" }, c,
+            el("span", {}, el("b", { text: title(p.address || "") + (p.city ? ", " + title(p.city) : "") }), " ",
+              el("span", { class: "sub", text: (KINDS[p.kind] || p.kind) + (p.sale_date ? " · sale in " + daysUntil(p.sale_date) + " days" : "") + (p.owner_name ? " · " + title(p.owner_name) : "") }))));
+        }
+        const ids = () => boxes.filter((b) => b.checked).map((b) => b.dataset.id);
+        const ok = el("button", { class: "primary small", type: "button", text: "Approve checked" });
+        const no = el("button", { class: "ghost small", type: "button", text: "Skip checked" });
+        const decide = async (yes) => {
+          const sel = ids(); if (!sel.length) return say("Check at least one house.", true);
+          const r3 = await sb.rpc("decide_mail_proposals", { p_ids: sel, p_approve: yes });
+          if (r3.error) return say(rpcErr(r3), true);
+          const d = r3.data || {};
+          say(yes ? (d.approved || 0) + " approved and added to your pipeline." + (d.queued ? " " + d.queued + " mail pieces queued." : d.waiting ? " " + d.waiting : "") : (d.skipped || 0) + " skipped.");
+          drawProps();
+        };
+        ok.onclick = () => decide(true); no.onclick = () => decide(false);
+        pbox.append(el("div", { class: "row2", style: "gap:8px;margin-top:6px" }, ok, no));
+      };
+      drawProps();
+    }
+  }
+  host.append(msg);
 }
 $("vLend").onclick = () => setView("lend");
 $("vBuy").onclick = () => setView("buy");
