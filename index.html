@@ -200,6 +200,16 @@ main.results { position: relative; padding: 0; }
 .maptools > * { pointer-events: auto; flex: none; }
 /* a lead card on the map hides the floating controls so nothing covers it; they come back when the card closes */
 .mapwrap.card-open .map-top, .mapwrap.card-open .map-legend, .mapwrap.card-open .map-bottom, .mapwrap.card-open .map-note { display: none; }
+.mapsearch-box { position: relative; flex: 1; max-width: 420px; min-width: 0; }
+.mapsearch-box .mapsearch { width: 100%; max-width: none; box-sizing: border-box; }
+/* full street-address suggestions under the map search (the browser's own list only knew cities) */
+.mapsug { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 6; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 6px 18px rgba(10, 20, 35, .22); overflow: hidden; max-height: 60vh; overflow-y: auto; }
+.mapsug button { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: var(--ink); font-size: 14px; cursor: pointer; }
+.mapsug button:last-child { border-bottom: 0; }
+.mapsug button.on, .mapsug button:hover { background: rgba(10, 102, 217, .10); }
+.mapsug button small { display: block; color: var(--muted, #6b7280); font-size: 12px; }
 .mapsearch { flex: 1; max-width: 420px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--bg); box-shadow: 0 2px 8px rgba(10, 20, 35, .18); font-size: 15px; }
 .mapbtn { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
@@ -350,7 +360,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .maptools::-webkit-scrollbar { display: none; }
   .maptools .mapbtn { padding: 8px 12px; white-space: nowrap; }
   .maptools select.mapbtn { width: auto; max-width: 130px; }
-  .map-top .mapsearch { flex-basis: 100%; max-width: none; order: -1; }
+  .map-top .mapsearch-box { flex-basis: 100%; max-width: none; order: -1; }
   .map-hint { top: 118px; }
   .map-bottom { bottom: 12px; }
 }
@@ -449,7 +459,11 @@ tbody tr:last-child td { border-bottom: 0; }
     <div class="mapwrap" id="mapWrap">
       <div id="map" role="region" aria-label="Map of leads"></div>
       <div class="map-top">
-        <input type="search" id="mapQ" class="mapsearch" placeholder="Any address (driving for dollars), ZIP or owner" aria-label="Search the map">
+        <div class="mapsearch-box">
+          <input type="search" id="mapQ" class="mapsearch" placeholder="Any address (driving for dollars), ZIP or owner" aria-label="Search the map"
+            autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
+          <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Address suggestions"></div>
+        </div>
         <div class="maptools">
         <button class="mapbtn filters-toggle" id="mapFilters" type="button">Filters</button>
         <button class="mapbtn" id="myLoc" type="button" title="Use my location" aria-label="Use my location">📍</button>
@@ -1910,9 +1924,86 @@ function openGuide() {
   $("drawer").classList.add("open"); $("drawer").setAttribute("aria-hidden", "false"); $("scrim").classList.remove("hidden");
   try { history.pushState({ bapView: setView._cur, bapGuide: 1 }, ""); } catch (e) { /* ignore */ }
 }
+/* address suggestions as you type: full street addresses near the map view, forgiving spelling */
+let sugItems = [], sugOn = -1, sugSeq = 0, sugTimer = null;
+function sugBox() { return $("mapSug"); }
+function sugHide() { sugItems = []; sugOn = -1; sugBox().classList.add("hidden"); sugBox().textContent = ""; $("mapQ").setAttribute("aria-expanded", "false"); }
+function sugMark(i) {
+  sugOn = i;
+  [...sugBox().children].forEach((b, k) => { b.classList.toggle("on", k === i); b.setAttribute("aria-selected", k === i ? "true" : "false"); });
+}
+function sugShow(items) {
+  const box = sugBox(); box.textContent = ""; sugItems = items; sugOn = -1;
+  if (!items.length) return sugHide();
+  items.forEach((it, i) => {
+    const parts = it.text.replace(/, USA$/, "").split(", ");
+    const b = el("button", { type: "button", role: "option" });
+    b.append(document.createTextNode(parts[0]));
+    if (parts.length > 1) b.append(el("small", { text: parts.slice(1).join(", ") }));
+    b.addEventListener("mousedown", (e) => { e.preventDefault(); sugPick(i); });
+    box.append(b);
+  });
+  box.classList.remove("hidden"); $("mapQ").setAttribute("aria-expanded", "true");
+}
+async function sugFetch(q) {
+  const seq = ++sugSeq;
+  const near = (mapReady && leadMap) ? leadMap.getCenter() : null;
+  const at = near ? "&location=" + near.lng.toFixed(4) + "," + near.lat.toFixed(4) : "";
+  const asks = [fetch(ESRI_GC + "suggest?f=json&countryCode=USA&maxSuggestions=6&category=Address,Postal" + at + "&text=" + encodeURIComponent(q))
+    .then((r) => r.json()).then((j) => (j.suggestions || []).filter((s) => !s.isCollection).map((s) => ({ text: s.text, magicKey: s.magicKey })))
+    .catch(() => [])];
+  // once a street and town are typed, also ask for the closest real house: it forgives spelling the quick list can't ("McClendon" -> "McLendon")
+  if (q.trim().split(/\s+/).length >= 3) {
+    asks.push(fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=3&outFields=" + ESRI_FIELDS + at + "&SingleLine=" + encodeURIComponent(q))
+      .then((r) => r.json()).then((j) => (j.candidates || []).filter((c) => c.location && c.score >= 85 &&
+        ["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt"].includes((c.attributes || {}).Addr_type))
+        .map((c) => { const a = esriAddr(c); return { text: a.label, known: a }; }))
+      .catch(() => []));
+  }
+  const [quick, best = []] = await Promise.all(asks);
+  if (seq !== sugSeq) return;                                  // a newer keystroke already asked
+  const seen = new Set(), out = [];
+  const key = (t) => t.toLowerCase().replace(/, usa$/, "").replace(/[^a-z0-9]/g, "");
+  for (const it of [...best, ...quick]) { const k = key(it.text); if (!seen.has(k)) { seen.add(k); out.push(it); } }
+  if (document.activeElement === $("mapQ")) sugShow(out.slice(0, 6));
+}
+async function sugPick(i) {
+  const it = sugItems[i]; if (!it) return;
+  sugHide(); sugSeq++;
+  $("mapQ").value = it.text.replace(/, USA$/, ""); $("mapQ").blur();
+  let known = it.known || null;
+  if (!known && it.magicKey) {
+    try {
+      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=" + ESRI_FIELDS +
+        "&magicKey=" + encodeURIComponent(it.magicKey) + "&SingleLine=" + encodeURIComponent(it.text))).json();
+      const c = (j.candidates || [])[0];
+      if (c && c.location) known = esriAddr(c);
+    } catch (e) { /* fall back to the typed-address lookup */ }
+  }
+  if (!mapReady) return;
+  if (known && !known.exact) {                                  // a ZIP or town: just go there
+    leadMap.flyTo({ center: [known.lng, known.lat], zoom: 13 }); return;
+  }
+  await showAddressCard($("mapQ").value.trim(), known || undefined);
+}
+$("mapQ").addEventListener("input", () => {
+  clearTimeout(sugTimer);
+  const q = $("mapQ").value.trim();
+  if (q.length < 3 || !/^\d/.test(q)) { sugSeq++; return sugHide(); }   // owner names and words don't get address suggestions
+  sugTimer = setTimeout(() => sugFetch(q), 220);
+});
+$("mapQ").addEventListener("blur", () => setTimeout(sugHide, 150));
+$("mapQ").addEventListener("keydown", (e) => {
+  if (!sugItems.length) return;
+  if (e.key === "ArrowDown") { e.preventDefault(); sugMark((sugOn + 1) % sugItems.length); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); sugMark((sugOn - 1 + sugItems.length) % sugItems.length); }
+  else if (e.key === "Escape") { sugHide(); }
+});
 // the map search box drives the same text filter, then flies to what it found
 $("mapQ").addEventListener("keydown", async (e) => {
   if (e.key !== "Enter" || !mapReady) return;
+  if (sugOn >= 0 && sugItems[sugOn]) { e.preventDefault(); await sugPick(sugOn); return; }
+  sugHide(); sugSeq++;
   if (looksLikeAddress($("mapQ").value)) { e.preventDefault(); $("mapQ").blur(); await showAddressCard($("mapQ").value.trim()); return; }
   $("fQ").value = $("mapQ").value.trim();
   const f = filters();
@@ -2039,6 +2130,16 @@ $("myLoc").onclick = async () => {
     alert(e && e.code === 1 ? "Location is turned off for BAP. Allow it for this site (or the BAP app) in your phone's Settings, then tap 📍 again." : "Couldn’t get your location: " + ((e && e.message) || e));
   } finally { b.disabled = false; b.textContent = "📍"; }
 };
+const ESRI_GC = "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/";
+const ESRI_FIELDS = "Addr_type,AddNum,StAddr,City,Subregion,RegionAbbr,Postal";
+// one Esri candidate -> the address shape the property card uses; house-level matches are exact
+function esriAddr(c) {
+  const t = c.attributes || {}, house = ["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt"].includes(t.Addr_type);
+  const street = house ? (t.StAddr || String(c.address).split(",")[0]) : "";
+  return { lat: c.location.y, lng: c.location.x, street, city: t.City || "", state: t.RegionAbbr || "", zip: t.Postal || "",
+    county: String(t.Subregion || "").replace(/\s+(County|Parish)$/i, ""), exact: house,
+    label: house ? [street, t.City, [t.RegionAbbr, t.Postal].filter(Boolean).join(" ")].filter(Boolean).join(", ") : String(c.address) };
+}
 async function geocodeAddress(q) {
   // 1) US Census Bureau geocoder (authoritative, every US street address), called directly via JSONP
   try {
@@ -2056,16 +2157,12 @@ async function geocodeAddress(q) {
   //    Free lookup, used to show the spot; a city or ZIP-level answer still lands the map there, marked approximate.
   let rough = null;
   try {
-    const j = await (await fetch("https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?f=json&maxLocations=1&countryCode=USA" +
-      "&outFields=Addr_type,AddNum,StAddr,City,Subregion,RegionAbbr,Postal&SingleLine=" + encodeURIComponent(q))).json();
+    const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&maxLocations=1&countryCode=USA" +
+      "&outFields=" + ESRI_FIELDS + "&SingleLine=" + encodeURIComponent(q))).json();
     const c = (j.candidates || [])[0];
     if (c && c.location && c.score >= 80) {
-      const t = c.attributes || {}, house = ["PointAddress", "Subaddress", "StreetAddress", "StreetAddressExt"].includes(t.Addr_type);
-      const street = house ? (t.StAddr || String(c.address).split(",")[0]) : "";
-      const out = { lat: c.location.y, lng: c.location.x, street, city: t.City || "", state: t.RegionAbbr || "", zip: t.Postal || "",
-        county: String(t.Subregion || "").replace(/\s+(County|Parish)$/i, ""), exact: house,
-        label: house ? [street, t.City, [t.RegionAbbr, t.Postal].filter(Boolean).join(" ")].filter(Boolean).join(", ") : String(c.address) };
-      if (house) return out;
+      const out = esriAddr(c);
+      if (out.exact) return out;
       rough = out;
     }
   } catch (e) { /* fall through */ }
