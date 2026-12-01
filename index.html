@@ -1092,7 +1092,8 @@ let shownFor = null;
     const q = new URLSearchParams(location.search), a = {};
     for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content"]) if (q.get(k)) a[k] = q.get(k).slice(0, 80);
     const ref = document.referrer && !/(^https?:\/\/)?app\.buybap\.com/.test(document.referrer) ? document.referrer.slice(0, 120) : "";
-    if ((Object.keys(a).length || ref) && !localStorage.getItem("bapAttr")) {
+    const authLink = /access_token|refresh_token|type=(signup|recovery|magiclink|invite)/.test(location.hash) || /mail\.google|com\.google\.android\.gm|outlook|mail\.yahoo/.test(ref);
+    if ((Object.keys(a).length || ref) && !authLink && !localStorage.getItem("bapAttr")) {   // the sign-in email link is not where they came from
       a.ref = ref; a.at = new Date().toISOString(); a.landing = (location.pathname + location.hash).slice(0, 80);
       localStorage.setItem("bapAttr", JSON.stringify(a));
     }
@@ -1113,7 +1114,7 @@ async function sendAmb(user) {
 async function sendAttr(user) {
   try {
     if (user.is_anonymous || localStorage.getItem("bapAttrSent")) return;
-    const a = localStorage.getItem("bapAttr"); if (!a) return;
+    const a = localStorage.getItem("bapAttr") || (user.user_metadata && user.user_metadata.bap_attr ? JSON.stringify(user.user_metadata.bap_attr) : null); if (!a) return;   // email confirmed in another browser: use what sign-up saved
     await sb.rpc("ensure_org");
     const r = await sb.rpc("record_signup_source", { p: JSON.parse(a) });
     if (!r.error) localStorage.setItem("bapAttrSent", "1");
@@ -1151,7 +1152,7 @@ $("authForm").onsubmit = async (e) => {
   const email = $("email").value.trim(), password = $("password").value;
   $("authMsg").className = "msg"; $("authMsg").textContent = signUp ? "Creating account…" : "Signing in…";
   const res = signUp
-    ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } })
+    ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: (() => { try { const x = JSON.parse(localStorage.getItem("bapAttr") || "null"); return x ? { bap_attr: x } : {}; } catch (e) { return {}; } })() } })
     : await sb.auth.signInWithPassword({ email, password });
   if (res.error) { $("authMsg").className = "msg err"; $("authMsg").textContent = res.error.message; return; }
   if (signUp && !res.data.session) { $("authMsg").textContent = "Check your email for a confirmation link, then sign in here."; return; }
