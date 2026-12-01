@@ -1486,7 +1486,7 @@ async function showLenderMatches(leadId, last, box) {
 // add a property you found yourself
 function addPropertyForm() {
   const box = $("pAddForm"); if (box.childElementCount) return;
-  const F = [["address", "Street address *"], ["city", "City"], ["zip", "ZIP"], ["county", "County"], ["owner", "Owner name"], ["owner_mail", "Owner mailing address"],
+  const F = [["address", "Street address *"], ["city", "City"], ["state", "State *"], ["zip", "ZIP"], ["county", "County"], ["owner", "Owner name"], ["owner_mail", "Owner mailing address"],
     ["beds", "Beds"], ["baths", "Baths"], ["sqft", "Sq ft"], ["year_built", "Year built"], ["value", "Est. value ($)"], ["note", "How you found it"]];
   const g = el("div", { class: "grid4" }); for (const [k, lab] of F) g.append(el("label", {}, lab, el("input", { "data-k": k })));
   const msg = el("span", { class: "sub", role: "status" });
@@ -1494,6 +1494,9 @@ function addPropertyForm() {
   save.onclick = async () => {
     const p = {}; for (const i of g.querySelectorAll("input[data-k]")) p[i.dataset.k] = i.value.trim();
     for (const k of ["beds", "baths", "sqft", "year_built", "value"]) p[k] = p[k] ? String(num(p[k]) ?? "") : "";
+    p.state = stateCode(p.state);
+    if (!p.address) { msg.textContent = "Enter the street address."; return; }
+    if (!p.state) { msg.textContent = "Enter the state, like TX or GA."; return; }
     const r = await sb.rpc("add_my_property", { p });
     if (r.error) { msg.textContent = "Couldn't add: " + r.error.message; return; }
     msg.textContent = "Added."; $("pAdd").open = false; for (const i of g.querySelectorAll("input")) i.value = "";
@@ -1695,7 +1698,7 @@ async function renderPublicDeal(slug) {
     row("Year built", data.year_built)));
   const comps = (data.comps || []).length ? el("table", { style: "min-width:0;font-size:14px" }, el("thead", {}, el("tr", {}, el("th", { text: "Nearby comp" }), el("th", { class: "num", text: "Price" }), el("th", { class: "num", text: "Miles" }))),
     el("tbody", {}, ...data.comps.map((c) => el("tr", { style: "cursor:default" }, el("td", { text: c.address || "" }), el("td", { class: "num", text: money(c.price) }), el("td", { class: "num", text: c.miles ?? "" }))))) : null;
-  const tx = (data.state || "TX") === "TX";
+  const tx = String(data.state || "").trim().toUpperCase() === "TX";
   box.append(
     el("div", { class: "sub", text: data.status === "pending" ? "Under contract with a buyer" : "Available" }),
     el("h1", { style: "margin:4px 0 2px;font-size:26px", text: data.address || "Investment property" }),
@@ -2182,6 +2185,12 @@ async function geocodeAddress(q) {
   } catch (e) { return rough; }
 }
 let d4dMarker = null, d4dPopup = null;
+// what the map's "Add to my pipeline" sends: the pin goes along only when the house number matched exactly
+function addPayload(a, st) {
+  const p = { address: a.street, city: a.city, zip: a.zip, state: st, county: a.county, note: "Driving for dollars" };
+  if (a.exact && Number.isFinite(a.lat) && Number.isFinite(a.lng)) { p.lat = a.lat; p.lng = a.lng; }
+  return p;
+}
 async function showAddressCard(q, known) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
@@ -2212,10 +2221,12 @@ async function showAddressCard(q, known) {
   } else {
     const add = el("button", { class: "primary small", type: "button", text: "Add to my pipeline" });
     add.onclick = async () => {
+      const st = stateCode(a.state);
+      if (!st) { msg.textContent = "Couldn't tell the state for this address. Search it again with the state, like \"204 McClendon St, Oglethorpe GA\"."; return; }
       add.disabled = true; msg.textContent = "Adding…";
-      const r = await sb.rpc("add_my_property", { p: { address: a.street, city: a.city, zip: a.zip, state: a.state || "TX", county: a.county, note: "Driving for dollars" } });
+      const r = await sb.rpc("add_my_property", { p: addPayload(a, st) });
       if (r.error) { msg.textContent = "Couldn't add: " + r.error.message; add.disabled = false; return; }
-      msg.textContent = "Added. Opening it: use Get value estimate, Skip trace or AI analysis there.";
+      msg.textContent = "Added. Opening it now.";
       if (typeof loadPipeline === "function") loadPipeline();
       openDetail(r.data.property_id);
     };
@@ -2406,7 +2417,7 @@ async function openDetail(id) {
   const p = data.property;
   window.__ownerName = title(p.owner_name); window.__prop = p;
   box.append(el("h2", { text: p.address_line || "Address unknown" }),
-    el("div", { class: "sub", text: [[p.city, (p.state || "TX").trim(), p.zip].filter(Boolean).join(" "), p.county ? p.county + " County" : ""].filter(Boolean).join(", ") }));
+    el("div", { class: "sub", text: [[p.city, (p.state || "").trim(), p.zip].filter(Boolean).join(" "), p.county ? p.county + " County" : ""].filter(Boolean).join(", ") }));
   const kf = el("div", { class: "keyfacts", id: "keyFacts" });
   const PTYPE = { A1: "Single family", A11: "Single family", A12: "Townhome", A13: "Condo", A2: "Manufactured", A20: "Manufactured", M31: "Mobile home",
     B11: "Apartments (5+ units)", B12: "Duplex / small multifamily", B2: "Duplex / small multifamily", C1: "Vacant lot", C11: "Vacant lot", C12: "Vacant lot", C14: "Vacant lot", E11: "Rural / acreage" };
@@ -2448,7 +2459,7 @@ async function openDetail(id) {
   fact("Owner signals", tags);
   const photoBox = el("div"); box.append(photoBox, facts);
   // look the property up elsewhere in one click
-  const full = [p.address_line, p.city, (p.state || "TX").trim(), p.zip].filter(Boolean).join(", ");
+  const full = [p.address_line, p.city, (p.state || "").trim(), p.zip].filter(Boolean).join(", ");
   housePhoto(photoBox, { address: full });
   const enc = encodeURIComponent(full);
   const links = el("p", { class: "links" },
@@ -3819,7 +3830,8 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
 async function generateDocs(c, leadId, msg) {
   const v = c.values || {}, p = window.__prop || {};
   const sc = v.scenario || (c.kind === "assignment" ? "assignment" : c.kind === "option" ? "option" : c.kind === "jv" ? "jv" : "wholesale_purchase");
-  const stateCode = v.state || p.state || "TX";
+  const stateCode = String(v.state || p.state || "").trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(stateCode)) { msg.textContent = "This property has no state on file, so BAP can't pick the right contract. Add the state, then try again."; return; }
   const { data: lib, error } = await sb.rpc("contract_library", { p_state: stateCode });
   if (error) { msg.textContent = error.message; return; }
   const main = (lib.templates || []).find((t) => t.scenario === sc);
@@ -5304,7 +5316,7 @@ async function lenderPacket(leadId, last, msg) {
   const esc = (x) => String(x ?? "").replace(/[&<>]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[ch]);
   const row = (k, v) => v == null || v === "" ? "" : "<tr><td>" + esc(k) + "</td><td class=n>" + esc(v) + "</td></tr>";
   const pct = (v) => v == null || !isFinite(v) ? "" : v.toFixed(1) + "%";
-  const addr = [p.address_line, p.city, p.state || "TX", p.zip].filter(Boolean).join(", ");
+  const addr = [p.address_line, p.city, (p.state || "").trim(), p.zip].filter(Boolean).join(", ");
   const vizBox = el("div"); renderDealViz(vizBox, i, r, await dealTargets(), avm); const vizHtml = vizBox.outerHTML;
   const comps = (avm.comps || []).map((c) => "<tr><td>" + esc(c.address) + "</td><td class=n>" + esc(money(c.price)) + "</td><td class=n>" +
     esc(c.sqft ? Number(c.sqft).toLocaleString("en-US") : "") + "</td><td class=n>" + esc(c.miles ?? "") + "</td></tr>").join("");
