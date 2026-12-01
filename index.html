@@ -1069,7 +1069,9 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v);
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+    else if (typeof v === "function") n[k.toLowerCase()] = v;   // onclick etc.: a real handler (setAttribute would turn it into dead text)
+    else n.setAttribute(k, v);
   }
   for (const k of kids) if (k != null) n.append(k.nodeType ? k : document.createTextNode(String(k)));
   return n;
@@ -2383,6 +2385,8 @@ $("next").onclick = () => { state.page++; search(); };
 
 /* ---------- detail ---------- */
 function flashMsg(t) { let m = $("flashMsg"); if (!m) { m = el("div", { id: "flashMsg", class: "mapnote-empty", role: "status", style: "position:fixed;bottom:90px;z-index:40" }); document.body.append(m); }
+  const onPanel = $("drawer").classList.contains("open");   // with a property panel open, show the note on the panel, not behind it on the left
+  m.style.left = onPanel ? "auto" : ""; m.style.right = onPanel ? "16px" : "";
   m.textContent = t; m.classList.remove("hidden"); clearTimeout(flashMsg._t); flashMsg._t = setTimeout(() => m.classList.add("hidden"), 4000); }
 function fillKeyFacts(v) {   // backfill year / beds / baths / sq ft from the RentCast subject when county data lacks them
   const kf = $("keyFacts"); if (!kf || !v || !v.subject) return;
@@ -2416,8 +2420,12 @@ async function openDetail(id) {
   const jump = el("div", { class: "jumpbar" });
   const goTo = (label, txt) => el("button", { class: "ghost small", type: "button", text: label, onclick: () => {
     const h = [...document.querySelectorAll("#detail h3")].find((x) => x.textContent.startsWith(txt));
-    if (h) h.scrollIntoView({ block: "start", behavior: "smooth" });
-    else { const pp0 = $("pipePanel"); if (pp0) pp0.scrollIntoView({ block: "start", behavior: "smooth" }); flashMsg("Add this lead to your pipeline first. That unlocks " + label + "."); } } });
+    if (h) { h.scrollIntoView({ block: "start", behavior: "smooth" }); return; }
+    const pp0 = $("pipePanel"); if (pp0) pp0.scrollIntoView({ block: "start", behavior: "smooth" });
+    const notIn = [...document.querySelectorAll("#pipePanel h3")].some((x) => x.textContent.startsWith("Not in your pipeline"));
+    flashMsg(notIn ? "Add this lead to your pipeline first. That unlocks " + label + "."
+      : $("dealPanel") ? "Still loading " + label + " for this lead. Try again in a second."
+      : "Couldn't load " + label + " for this lead. Close it and open it again."); } });
   jump.append(goTo("AI analysis", "AI deal analysis"), goTo("Value & comps", "Value & rent"), goTo("Offer", "Offer"), goTo("Mail owner", "Mail the owner"));
   box.append(jump);
   const acc = data.access || {};   // the database decides what this account may see (owner, mailing address, house number)
