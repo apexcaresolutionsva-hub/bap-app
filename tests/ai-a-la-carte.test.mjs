@@ -15,6 +15,7 @@ const slice = (from, to) => {
 };
 const EL = slice("const el = (tag, attrs = {}, ...kids) => {", "\nconst money");
 const AI = slice("let aiFlash = \"\";", "// BAP deal calculator");
+const WS = slice("function wholesaleOf(L) {", "\n// a Dallas");
 
 class FakeNode {
   constructor(tag) { this.tag = tag; this.attrs = {}; this.children = []; this.nodeType = 1; this.style = {}; this.disabled = false; this.className = ""; this._text = ""; }
@@ -38,7 +39,7 @@ function load({ prices = { ai_analysis: 0, valuation: 0.5, skiptrace: 0.25 }, tr
   const servicePrices = () => gate(Object.fromEntries(Object.entries(prices).map(([k, v]) => [k, { my_price: v }])));
   const deps = { document, sb, servicePrices, renderAnalysis: () => {}, renderPipePanel: () => redraws.push("pipe"),
     renderDealPanel: () => redraws.push("deal"), confirm: (t) => { confirms.push(t); return confirmAnswer; } };
-  const mod = new Function(...Object.keys(deps), EL + "\n" + AI + "\nreturn { renderAiSection, aiRunSteps };")(...Object.values(deps));
+  const mod = new Function(...Object.keys(deps), EL + "\n" + WS + "\n" + AI + "\nreturn { renderAiSection, aiRunSteps };")(...Object.values(deps));
   return { ...mod, calls, confirms, redraws };
 }
 const buttons = (dp) => dp.all().filter((n) => n.tag === "button");
