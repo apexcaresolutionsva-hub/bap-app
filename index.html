@@ -1611,7 +1611,11 @@ async function renderSellSection(leadId, dp, o) {
   const [{ data: listing }, { data: deal }] = await Promise.all([sb.rpc("deal_for_listing", { p_lead: leadId }), sb.rpc("deal_for_lead", { p_lead: leadId })]);
   const contract = ((deal && deal.contracts) || []).find((c) => c.kind === "purchase" && c.status !== "voided");
   const fee0 = (o && o.fee) || 10000;
-  const asking0 = listing ? listing.asking_price : contract && contract.price ? Number(contract.price) + Number(fee0) : o && o.mao ? Math.round(o.mao + fee0) : "";
+  let asking0 = listing ? listing.asking_price : contract && contract.price ? Number(contract.price) + Number(fee0) : o && o.mao ? Math.round(o.mao + fee0) : "";
+  // reselling a wholesaler's deal: the asking price has to cover what they're asking plus your fee
+  const ws = window.__wholesale, floor = ws && ws.price ? ws.price + Number(fee0) : 0;
+  if (floor && !listing && !(Number(asking0) >= floor)) asking0 = floor;
+  if (ws && ws.price) box.append(el("p", { class: "note", text: ws.company + " is asking " + money(ws.price) + ". Your price to buyers has to cover that plus your fee." }));
   await biz();
   const contact0 = (listing && listing.deck_path) || localStorage.getItem("bapDealContact") || contactLine();
   let listingId = listing ? listing.id : null;
@@ -1743,6 +1747,8 @@ function mapFeatures(data) {
     return { type: "Feature", geometry: { type: "Point", coordinates: [it.lng, it.lat] }, properties: props };
   }));
 }
+// what the "not covered" note's button does, in plain words: the count costs the member nothing; adding is what's paid
+const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
 let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
 async function refreshMap() {
   if (!mapReady) return;
@@ -1758,17 +1764,17 @@ async function refreshMap() {
   const n = Number(data.total || 0), active = filtersActive(f);
   $("mapCount").textContent = n.toLocaleString("en-US") + (n === 1 ? " lead" : " leads") + " in view";
   const me = $("mapEmpty");
-  if (n === 0 && !drawArea && !emptyNoteClosed) {
+  if (n === 0 && !drawArea && !emptyNoteClosed && !mapCardOpen) {     // not over an address or lead card the member opened
     me.textContent = ""; me.classList.remove("more");
     const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
-      : "BAP's free county data doesn't cover this area yet. " });
+      : "BAP has no county lists for this area yet. " });
     me.append(lead,
-      el("button", { class: "small", type: "button", text: "Check nationwide leads here (free)", onclick: () => $("natBtn").click() }),
+      el("button", { class: "small", type: "button", text: "Count nationwide leads here", onclick: () => $("natBtn").click() }),
       el("button", { class: "ghost small", type: "button", text: "What's this?", onclick: () => me.classList.toggle("more") }),
-      el("span", { class: "help", text: "Nationwide leads cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Checking is free: you see how many there are and what adding them would cost before anything is added. Each property you add uses one nationwide lead from your plan. The Nationwide leads button at the bottom of the map does the same." }),
+      el("span", { class: "help", text: NATIONWIDE_HELP }),
       el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
     me.classList.remove("hidden");
-    if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP doesn't have " + nm + " yet. "; });
+    if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP has no county lists for " + nm + " yet. "; });
   } else me.classList.add("hidden");
   // the list always works: it shows the leads in the map view (plus any filters)
   $("listBtn").disabled = n === 0;
@@ -1925,7 +1931,7 @@ function openGuide() {
     ["Draw area", "Outline a neighborhood on the map; the count and list then show only leads inside it."],
     ["AI deal analysis", "Open a lead, tap Add to pipeline, then Run AI analysis. It reviews what BAP already has (no skip trace, no paid lookups) and writes a one-screen deal summary. Work this lead runs every step at once: value and comps, owner phones, then the summary."],
     ["Value & comps", "As-is value, rent and nearby comparable homes with beds, baths, year and size. Re-opening within 30 days is free."],
-    ["Offer and your assignment fee", "Max offer = ARV × rule % − repairs − your assignment fee. Your fee is the profit you keep when you assign the contract to a cash buyer. Numbers save automatically."],
+    ["Offer and your assignment fee", "Max offer = ARV × rule % − repairs − your assignment fee. Your fee is the profit you keep when you assign the contract to a cash buyer. Press Save offer to keep the numbers."],
     ["Mail the owner", "Inside a pipeline lead, Mail owner sends a printed postcard or letter to the owner's mailing address with your number on it. Preview is free."],
     ["What costs money", "Prices show on each button. Opening leads, filters, the map, previews and saved estimates are free."]];
   const dl = el("dl", { class: "guide" }); for (const [k, v] of g) dl.append(el("dt", { text: k }), el("dd", { text: v }));
@@ -2189,12 +2195,20 @@ async function geocodeAddress(q) {
 }
 let d4dMarker = null, d4dPopup = null;
 // what the map's "Add to my pipeline" sends: the pin goes along only when the house number matched exactly
-function addPayload(a, st) {
-  const p = { address: a.street, city: a.city, zip: a.zip, state: st, county: a.county, note: "Driving for dollars" };
+// from a wholesaler's Deals for sale listing, the listing goes along instead of the "Driving for dollars" note
+function addPayload(a, st, deal) {
+  const p = { address: a.street, city: a.city, zip: a.zip, state: st, county: a.county };
+  if (deal && deal.id) p.market_deal_id = deal.id; else p.note = "Driving for dollars";
   if (a.exact && Number.isFinite(a.lat) && Number.isFinite(a.lng)) { p.lat = a.lat; p.lng = a.lng; }
   return p;
 }
-async function showAddressCard(q, known) {
+// one line about a wholesaler's listing: who, asking, their ARV
+function listingLine(d) {
+  if (!d) return "";
+  const parts = [d.price != null ? "asking " + money(d.price) : "", d.arv != null ? "their ARV " + money(d.arv) : ""].filter(Boolean);
+  return "Wholesaler listing" + (d.company || d.source_name ? ": " + (d.company || d.source_name) : "") + (parts.length ? " · " + parts.join(" · ") : "");
+}
+async function showAddressCard(q, known, deal) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
   leadMap.flyTo({ center: [a.lng, a.lat], zoom: 17 });
@@ -2207,6 +2221,7 @@ async function showAddressCard(q, known) {
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
+  if (deal) box.append(el("div", { class: "note", style: "margin:6px 0", text: listingLine(deal) }));
   if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
   if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
     (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
@@ -2227,7 +2242,7 @@ async function showAddressCard(q, known) {
       const st = stateCode(a.state);
       if (!st) { msg.textContent = "Couldn't tell the state for this address. Search it again with the state, like \"204 McClendon St, Oglethorpe GA\"."; return; }
       add.disabled = true; msg.textContent = "Adding…";
-      const r = await sb.rpc("add_my_property", { p: addPayload(a, st) });
+      const r = await sb.rpc("add_my_property", { p: addPayload(a, st, deal) });
       if (r.error) { msg.textContent = "Couldn't add: " + r.error.message; add.disabled = false; return; }
       msg.textContent = "Added. Opening it now.";
       if (typeof loadPipeline === "function") loadPipeline();
@@ -2237,6 +2252,7 @@ async function showAddressCard(q, known) {
   }
   if (d4dPopup) d4dPopup.remove();
   d4dPopup = showMapCard(new maplibregl.Popup({ offset: 28, maxWidth: "300px" }).setLngLat([a.lng, a.lat]).setDOMContent(box));
+  $("mapEmpty").classList.add("hidden");     // the "no county lists" note isn't about this one house
 }
 
 /* ---------- market switcher: built from the data, so every county with real leads shows up on its own ---------- */
@@ -2581,7 +2597,7 @@ async function loadMarket() {
     const row = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" });
     const gq = encodeURIComponent(where);
     const open = el("button", { type: "button", class: "primary small", text: "Open in BAP" });
-    open.onclick = async () => { setView("leads"); $("mapQ").value = where; await showAddressCard(where); };
+    open.onclick = async () => { setView("leads"); $("mapQ").value = where; await showAddressCard(where, null, d.source_kind === "wholesaler" ? d : null); };
     row.append(open);
     row.append(el("a", { href: d.lat ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lng}` : `https://www.google.com/maps/search/?api=1&query=${gq}`, target: "_blank", rel: "noopener", text: "Map" }));
     if (d.lat) row.append(el("a", { href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lng}`, target: "_blank", rel: "noopener", text: "Street View" }));
@@ -3048,7 +3064,7 @@ function openNational() {
   { const fp = (filters().ptypes || []).filter((x) => x !== "unknown"); if (fp.length === 1 && [...ptype.options].some((o) => o.value === fp[0])) ptype.value = fp[0]; }
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " properties" })));
   max.value = "50";
-  const check = el("button", { type: "button", class: "primary small", text: "Check how many (free)" });
+  const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
   const pull = el("button", { type: "button", class: "primary small hidden", text: "Add to my map" });
   const msg = el("p", { class: "sub", role: "status" });
   const out = el("div");
@@ -3259,6 +3275,18 @@ async function renderPipePanel(propertyId, pp) {
   }
   const L = data.lead;
   pp.append(el("h3", { text: "In your pipeline" }));
+  const li = L.listing || (L.source === "wholesaler" ? { company: String(L.source_detail || "").replace(/^Wholesaler:?\s*/i, ""), price: L.asking_price, arv: L.stated_arv } : null);
+  if (li) {
+    const who = [li.contact_name, li.contact_phone, li.contact_email].filter(Boolean).join(" · ");
+    const box = el("div", { class: "note", style: "margin:4px 0 10px" }, el("div", { text: listingLine({ ...li, price: L.asking_price ?? li.price, arv: L.stated_arv ?? li.arv }) }));
+    if (who) box.append(el("div", { class: "sub", text: "Contact: " + who }));
+    const links = el("div", { style: "display:flex;gap:10px;margin-top:4px" });
+    if (li.contact_email) links.append(el("a", { href: "mailto:" + li.contact_email, text: "Email" }));
+    if (li.contact_phone) links.append(el("a", { href: "tel:" + String(li.contact_phone).replace(/[^0-9+]/g, ""), text: "Call" }));
+    if (li.url) links.append(el("a", { href: li.url, target: "_blank", rel: "noopener", text: "View listing" }));
+    if (links.childNodes.length) box.append(links);
+    pp.append(box);
+  }
   const stage = el("select", { id: "ppStage" });
   for (const [v, t] of Object.entries(STAGES)) { const o = el("option", { value: v, text: t }); if (v === L.stage) o.selected = true; stage.append(o); }
   const next = el("input", { type: "datetime-local", id: "ppNext", value: localInput(L.next_action_at) });
@@ -3291,7 +3319,10 @@ async function renderPipePanel(propertyId, pp) {
     }
     renderPipePanel(propertyId, pp);
   };
-  if (!data.traced_at) {
+  const wsLead = wholesaleOf(L);
+  if (wsLead && !data.traced_at) {
+    pp.append(el("p", { class: "sub", text: wsLead.company + " has this house under contract, so you deal with them, not the owner. Skip trace and owner mail are off for this lead." }));
+  } else if (!data.traced_at) {
     const go = el("button", { class: "primary small", type: "button", text: "Get phone numbers" });
     go.onclick = () => { go.disabled = true; trace(false).finally(() => { go.disabled = false; }); };
     pp.append(el("div", { class: "row2" }, go, tmsg),
@@ -3893,11 +3924,62 @@ const isTexasProperty = (p) => String((p && p.state) || "").trim().toUpperCase()
 const STATUS = { drafted: "Drafted", sent: "Sent", viewed: "Viewed", signed: "Signed", voided: "Voided", expired: "Expired" };
 const num = (v) => { const n = Number(String(v || "").replace(/[$,\s]/g, "")); return isFinite(n) ? n : 0; };
 const otherParty = (c) => ((c.parties || []).find((x) => x.role !== "wholesaler") || {}).name || "";
+// deal math, one formula everywhere: a cash buyer pays at most ARV × rule % − repairs; your offer leaves room for your fee
+function maxOffer(arv, pct, repairs, fee) {
+  const buyer = Math.round((Number(arv) || 0) * (Number(pct) || 70) / 100 - (Number(repairs) || 0));
+  return { buyer, offer: buyer - (Number(fee) || 0) };
+}
+// what save_offer accepts; anything else is a half-typed number and isn't saved (typing 297000 once saved "ARV $2")
+function offerProblem(arv, pct, repairs, fee) {
+  if (!(Number(arv) >= 10000)) return "Enter the full ARV (at least $10,000) to save.";
+  if (Number(repairs) < 0 || Number(fee) < 0) return "Repairs and your fee can't be negative.";
+  if (!(Number(pct) >= 40 && Number(pct) <= 95)) return "The rule % should be between 40 and 95.";
+  return null;
+}
+// repairs when nobody has walked the house: a rough per-sq-ft guide by age, not a bid
+function repairEstimate(sqft, year) {
+  const s = Number(sqft), y = Number(year) || null;
+  if (!s) return null;
+  const per = !y ? 25 : y < 1960 ? 45 : y < 1978 ? 35 : y < 2000 ? 25 : 15;
+  return { value: Math.round(s * per / 1000) * 1000, text: "Rough estimate: $" + per + "/sq ft × " + s.toLocaleString("en-US") + " sq ft" +
+    (y ? " for a house built in " + y : "") + ". Walk it or get a bid to firm it up." };
+}
+const midOf = (r) => r && (r.low != null || r.high != null) ? (r.low != null && r.high != null ? Math.round((Number(r.low) + Number(r.high)) / 2000) * 1000 : Number(r.high ?? r.low)) : null;
+// repairs to start from when none are saved: the AI's range, else the rough estimate
+function defaultRepairs(ai, prop) {
+  const r = ai && ai.repairs, v = midOf(r);
+  if (v) return { value: v, text: "From the AI's repair range (" + money(r.low) + " to " + money(r.high) + "). Change it once you've seen the house." };
+  return prop ? repairEstimate(prop.sqft, prop.year_built) : null;
+}
+// an ARV under today's as-is value can't both be right: say so instead of showing it silently
+function valueCheck(asIs, arvLow, arvHigh) {
+  const a = Number(asIs), hi = arvHigh != null ? Number(arvHigh) : null, lo = arvLow != null ? Number(arvLow) : hi;
+  if (!a || !hi) return null;
+  if (hi < a) return "The ARV (" + (lo !== hi ? money(lo) + " to " : "") + money(hi) + ") is below RentCast's as-is estimate of " + money(a) +
+    ". Fixed up, a house should be worth at least what it's worth today, so one of them is off. RentCast's estimate leans on asking prices; check recorded sales before you trust either.";
+  if (lo < a) return "RentCast's as-is estimate (" + money(a) + ") falls inside the ARV range, so the low end of the ARV is likely too low.";
+  return null;
+}
+// a lead from a wholesaler's Deals for sale listing: you buy their contract, you don't deal with the owner
+function wholesaleOf(L) {
+  if (!L) return null;
+  const li = L.listing || null;
+  if (!(L.source === "wholesaler" || (li && li.kind === "wholesaler"))) return null;
+  const company = (li && li.company) || String(L.source_detail || "").replace(/^Wholesaler:?\s*/i, "") || "the wholesaler";
+  return { company, price: Number(L.asking_price ?? (li && li.price)) || null, arv: Number(L.stated_arv ?? (li && li.arv)) || null };
+}
+// a Dallas title company only makes sense as the example in Texas
+function titlePlaceholder(state) { return String(state || "").trim().toUpperCase() === "TX" ? "e.g. Republic Title, Dallas" : "Your title company or closing attorney"; }
+// what a mail piece costs this account: "no charge" rather than "$0.00"
+function priceTag(p) { if (!p) return ""; const v = Number(p.my_price); return v > 0 ? " ($" + v.toFixed(2) + ")" : " (no charge on your account)"; }
+// end deal math
 async function renderDealPanel(leadId, propertyId, dp, pp) {
   dp.textContent = "";
-  const { data, error } = await sb.rpc("deal_for_lead", { p_lead: leadId });
+  const [{ data, error }, plR] = await Promise.all([sb.rpc("deal_for_lead", { p_lead: leadId }),
+    propertyId ? sb.rpc("pipeline_lead", { p_property: propertyId }) : Promise.resolve({ data: null })]);
   if (error) { dp.append(el("p", { class: "msg err", text: error.message })); return; }
   const o = data.offer || {};
+  const ws = wholesaleOf(plR && plR.data && plR.data.lead); window.__wholesale = ws;
   renderAiSection(leadId, dp, propertyId, pp);
   // value & rent (RentCast) — as-is value with comps; you judge the ARV
   dp.append(el("h3", { text: "Value & rent" }));
@@ -3906,7 +3988,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   const showVal = (v) => {
     window.__lastAvm = v; fillKeyFacts(v);
     // the deal calculator may already be on screen: fill rent (and ARV) it couldn't know yet
-    for (const [id, val] of [["mRent", v && v.rent], ["mArv", v && (v.high || v.value)]]) {
+    for (const [id, val] of [["mRent", v && v.rent], ["mArv", v && (midOf(window.__lastAi && window.__lastAi.arv) || v.value)]]) {
       const x = document.getElementById(id);
       if (x && !x.value && val) { x.value = Math.round(val); x.dispatchEvent(new Event("input", { bubbles: true })); }
     }
@@ -3947,32 +4029,50 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   dp.append(el("h3", { text: "Offer", style: "margin-top:16px" }));
   const inp = (id, label, val) => el("label", {}, label, el("input", { id, inputmode: "decimal", value: val ?? "" }));
   const grid = el("div", { class: "grid4" },
-    inp("oArv", "After-repair value (ARV)", o.arv ?? ""), inp("oRep", "Repairs", o.repairs ?? ""),
+    inp("oArv", "After-repair value (ARV)", o.arv ?? ""), inp("oRep", "Repairs", Number(o.repairs) > 0 ? o.repairs : ""),
     inp("oFee", "Your assignment fee", o.fee ?? 10000), inp("oPct", "Rule (% of ARV)", o.pct ?? 70));
   dp.append(el("p", { class: "note", text: "Your assignment fee is the profit you keep when you sell (assign) the contract to a cash buyer. " +
-    "It comes out of your offer so the deal still works for that buyer: Max offer = ARV × rule % − repairs − your fee. Numbers save automatically." }));
-  const mao = el("div", { class: "mao" });
-  const calc = () => { const m = Math.round(num($("oArv").value) * num($("oPct").value) / 100 - num($("oRep").value) - num($("oFee").value));
-    mao.textContent = num($("oArv").value) ? "Max offer " + money(Math.max(m, 0)) : "Enter the ARV to see your max offer"; return m; };
+    "A cash buyer pays at most ARV × rule % − repairs; your max offer is that minus your fee, so the deal still works for them. Press Save offer to keep these numbers." }));
+  const mao = el("div", { class: "mao" }), how = el("div", { class: "sub" }), warn = el("div", { class: "sub", style: "color:var(--sale);margin-top:4px" });
+  const repNote = el("p", { class: "note", style: "margin:2px 0" });
+  const calc = () => {
+    const arv = num($("oArv").value), rep = num($("oRep").value), fee = num($("oFee").value), pct = num($("oPct").value) || 70;
+    const m = maxOffer(arv, pct, rep, fee);
+    mao.textContent = arv ? "Max offer " + money(Math.max(m.offer, 0)) : "Enter the ARV to see your max offer";
+    how.textContent = arv ? "A cash buyer pays at most " + money(m.buyer) + " (" + money(arv) + " × " + pct + "% − " + money(rep) + " repairs). Your max offer leaves your " + money(fee) + " fee." : "";
+    const ai = window.__lastAi, avm = window.__lastAvm, w = [];
+    if (arv && !rep) w.push("Repairs are $0. Unless the house needs nothing, this max offer is too high: enter a repair estimate.");
+    const vc = arv ? valueCheck(avm && avm.value, arv, arv) : null; if (vc) w.push(vc);
+    if (arv && ai && ai.arv && ai.arv.low != null && ai.arv.high != null && (arv < ai.arv.low || arv > ai.arv.high))
+      w.push("This ARV is outside the AI's " + money(ai.arv.low) + " to " + money(ai.arv.high) + ".");
+    if (ws && ws.price && arv && m.offer < ws.price) w.push(ws.company + " is asking " + money(ws.price) + ", " + money(ws.price - m.offer) + " more than this max offer.");
+    warn.textContent = w.join(" ");
+    return m.offer;
+  };
   const save = el("button", { class: "ghost small", type: "button", text: "Save offer" });
   const omsg = el("span", { class: "sub", role: "status" });
-  dp.append(grid, mao, el("div", { class: "row2" }, save, omsg));
-  grid.addEventListener("input", calc); calc();
-  let autoT = null;
-  grid.addEventListener("input", () => { clearTimeout(autoT); omsg.textContent = "Saving…"; autoT = setTimeout(async () => {
-    if (!num($("oArv").value)) { omsg.textContent = ""; return; }
-    const r = await sb.rpc("save_offer", { p_lead: leadId, p_arv: num($("oArv").value), p_repairs: num($("oRep").value),
-      p_fee: num($("oFee").value), p_pct: num($("oPct").value) || 70 });
-    omsg.textContent = r.error ? "Couldn't save: " + r.error.message : "Saved";
-  }, 1200); });
-  save.textContent = "Save to history";
-  save.onclick = async () => {
-    const r = await sb.rpc("save_offer", { p_lead: leadId, p_arv: num($("oArv").value), p_repairs: num($("oRep").value),
-      p_fee: num($("oFee").value), p_pct: num($("oPct").value) || 70 });
-    omsg.textContent = r.error ? "Couldn't save: " + r.error.message : "Saved to the lead's history.";
-    if (!r.error) renderPipePanel(propertyId, pp);
+  dp.append(grid, repNote, mao, how, warn, el("div", { class: "row2" }, save, omsg));
+  // repairs never start at $0: the AI's range when there is one, else a rough per-sq-ft estimate by age
+  const fillRepairs = () => { const x = $("oRep"); if (!x || Number(o.repairs) > 0 || x.dataset.touched) return;
+    const d = defaultRepairs(window.__lastAi, window.__prop); if (!d) return;
+    x.value = d.value; repNote.textContent = d.text; calc(); };
+  window.__fillRepairs = fillRepairs;
+  $("oRep").addEventListener("input", () => { $("oRep").dataset.touched = "1"; repNote.textContent = ""; });
+  grid.addEventListener("input", calc); fillRepairs(); calc();
+  // saved when a field is left or on Save, and only when the numbers are real; it used to save while typing
+  const saveOffer = async (manual) => {
+    const v = { arv: num($("oArv").value), rep: num($("oRep").value), fee: num($("oFee").value), pct: num($("oPct").value) || 70 };
+    const bad = offerProblem(v.arv, v.pct, v.rep, v.fee);
+    if (bad) { omsg.textContent = manual || $("oArv").value ? bad : ""; return; }
+    omsg.textContent = "Saving…";
+    const r = await sb.rpc("save_offer", { p_lead: leadId, p_arv: v.arv, p_repairs: v.rep, p_fee: v.fee, p_pct: v.pct });
+    if (r.error) { omsg.textContent = "Couldn't save: " + r.error.message; return; }
+    omsg.textContent = r.data && r.data.unchanged ? "Already saved." : "Saved to the lead's history.";
+    if (!(r.data && r.data.unchanged)) renderPipePanel(propertyId, pp);
   };
-  await renderMailSection(leadId, propertyId, dp);
+  grid.addEventListener("change", () => saveOffer(false));
+  save.onclick = () => saveOffer(true);
+  await renderMailSection(leadId, propertyId, dp, ws);
   await renderRehabSection(leadId, dp);
   renderModelSection(leadId, dp, o);
   // contracts
@@ -3994,12 +4094,16 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   }
   const st = el("select", { id: "cState" });
   const rule = el("div", { class: "note", style: "margin:2px 0 8px" });
-  const party = el("input", { id: "cParty", value: window.__ownerName || "" });
-  const price = el("input", { id: "cPrice", inputmode: "decimal", value: o.mao ? Math.round(o.mao) : "" });
+  // a wholesaler's deal: the other side of your contract is the wholesaler, at their price, not the owner
+  const party0 = ws ? ws.company : window.__ownerName || "";
+  if (ws) dp.append(el("p", { class: "note", text: "This deal comes from " + ws.company + ". They have the house under contract, so you buy their contract: they assign it to you, or you double close. " +
+    "Your contract is with " + ws.company + (ws.price ? " at " + money(ws.price) : "") + ", not with the owner. Use their assignment paperwork, or have your title company or attorney draw it up." }));
+  const party = el("input", { id: "cParty", value: party0 });
+  const price = el("input", { id: "cPrice", inputmode: "decimal", value: ws && ws.price ? Math.round(ws.price) : o.mao ? Math.round(o.mao) : "" });
   const emd = el("input", { id: "cEmd", inputmode: "decimal", value: 500 });
   const close = el("input", { id: "cClose", type: "date" });
   const fee = el("input", { id: "cFee", inputmode: "decimal", value: o.fee ?? "" });
-  const titleCo = el("input", { id: "cTitle", placeholder: "e.g. Republic Title, Dallas" });
+  const titleCo = el("input", { id: "cTitle", placeholder: titlePlaceholder(window.__prop && window.__prop.state) });
   const insp = el("input", { id: "cInsp", inputmode: "numeric", value: 10 });
   const optFee = el("input", { id: "cOptFee", inputmode: "decimal", value: 100 });
   const optDays = el("input", { id: "cOptDays", inputmode: "numeric", value: 60 });
@@ -4010,9 +4114,9 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   const partyLab = el("label", {}, "Seller name", party);
   const sync = () => {
     const sc = kind.value, toBuyer = sc === "assignment" || sc === "jv";
-    partyLab.firstChild.textContent = sc === "jv" ? "Partner wholesaler" : toBuyer ? "End buyer name" : "Seller name";
-    if (toBuyer && party.value === (window.__ownerName || "")) party.value = "";
-    if (!toBuyer && !party.value) party.value = window.__ownerName || "";
+    partyLab.firstChild.textContent = sc === "jv" ? "Partner wholesaler" : toBuyer ? "End buyer name" : ws ? "Wholesaler selling you the contract" : "Seller name";
+    if (toBuyer && party.value === party0) party.value = "";
+    if (!toBuyer && !party.value) party.value = party0;
     feeLab.classList.toggle("hidden", !toBuyer); splitLab.classList.toggle("hidden", sc !== "jv");
     optLab.classList.toggle("hidden", sc !== "option"); optDaysLab.classList.toggle("hidden", sc !== "option");
     inspLab.classList.toggle("hidden", !(sc === "wholesale_purchase" || sc === "cash_purchase"));
@@ -4339,10 +4443,11 @@ async function loadVault() {
 
 /* ---------- à la carte services + AI deal analysis ---------- */
 let svcCache = null;
-async function renderMailSection(leadId, propertyId, dp) {
+async function renderMailSection(leadId, propertyId, dp, ws) {
   dp.append(el("h3", { text: "Mail the owner", style: "margin-top:16px" }));
+  if (ws) { dp.append(el("p", { class: "sub", text: "Off for this deal: " + ws.company + " has the owner under contract. Mailing the owner goes around them; work it through " + ws.company + "." })); return; }
   const svc = await servicePrices(); try { await biz(); } catch (e) { /* prefill is best effort */ }
-  const pr = (k) => svc[k] ? " ($" + Number(svc[k].my_price).toFixed(2) + ")" : "";
+  const pr = (k) => priceTag(svc[k]);
   const piece = el("select", {},
     el("option", { value: "postcard_6x9", text: "6x9 postcard, handwritten style" + pr("mail_postcard_6x9") }),
     el("option", { value: "postcard_4x6", text: "4x6 postcard" + pr("mail_postcard_4x6") }),
@@ -4774,10 +4879,22 @@ async function loadServices() {
   ur.append(el("tr", { style: "cursor:default" }, el("td", {}, el("b", { text: "Total" })), el("td"), el("td", { class: "num" }, el("b", { text: "$" + total.toFixed(2) }))));
 }
 const VERDICT = { pursue: "Pursue", maybe: "Maybe", pass: "Pass" };
+// a wholesaler's contract: their price, and their ARV next to BAP's own value
+function wholesaleRows(w) {
+  if (!w) return [];
+  const rows = [["Wholesaler's price", money(w.asking) + (w.seller ? " from " + w.seller : "")]];
+  if (w.wholesaler_arv != null || w.bap_value != null) {
+    const gap = w.arv_gap != null && Math.abs(w.arv_gap) >= 1000 ? " (" + money(Math.abs(w.arv_gap)) + (w.arv_gap > 0 ? " higher" : " lower") + " than BAP's)" : "";
+    rows.push(["ARV check", (w.wholesaler_arv != null ? "They say " + money(w.wholesaler_arv) + gap : "They gave no ARV") +
+      (w.bap_value != null ? ". BAP's value " + money(w.bap_value) + (w.bap_value_basis ? " (" + w.bap_value_basis + ")" : "") : ". BAP has no value from comps yet")]);
+  }
+  return rows;
+}
 function renderAnalysis(box, a, at) {
   box.textContent = "";
   if (!a) return;
   const r = a;
+  window.__lastAi = r; if (window.__fillRepairs) window.__fillRepairs();
   const rng = (o) => o && (o.low != null || o.high != null) ? money(o.low) + " to " + money(o.high) : "Not enough data";
   box.append(el("div", {}, el("span", { class: "badge" + (r.verdict === "pursue" ? " signed" : r.verdict === "pass" ? " warn" : ""), text: VERDICT[r.verdict] || r.verdict || "" }), " ",
     el("b", { text: r.headline || "" })));
@@ -4792,10 +4909,12 @@ function renderAnalysis(box, a, at) {
     if (r.why && r.why.length) { const ul = el("ul", { style: "margin:6px 0 6px 18px;padding:0;font-size:14px" }); for (const w of r.why) ul.append(el("li", { text: w })); box.append(ul); }
     const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
     const row = (k, v) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0", text: v })); };
+    for (const [k, v] of wholesaleRows(r.wholesale)) row(k, v);
     if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
     if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
     row("Value source", r.value_source);
     if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
+    if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
     if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
     if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
     if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
@@ -4820,7 +4939,7 @@ function renderAnalysis(box, a, at) {
     }
     if (r.check_first && r.check_first.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Check before you offer" }));
       const cl = el("ul", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const c of r.check_first) cl.append(el("li", { text: c })); box.append(cl); }
-    if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Ask the owner" }));
+    if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: r.wholesale ? "Ask the wholesaler" : "Ask the owner" }));
       const ol = el("ol", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const q of r.questions) ol.append(el("li", { text: q })); box.append(ol); }
   } else {
     // older analyses (before Nov 2026) keep their original layout
@@ -4841,7 +4960,7 @@ function renderAnalysis(box, a, at) {
   if (canUse) {
     const use = el("button", { class: "ghost small", type: "button", text: "Use these numbers in my offer" });
     use.onclick = () => { const mid = (o) => o.low != null && o.high != null ? Math.round((Number(o.low) + Number(o.high)) / 2) : (o.high ?? o.low);
-      if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) $("oRep").value = mid(r.repairs); $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
+      if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) $("oRep").value = mid(r.repairs); $("oRep").dataset.touched = r.repairs ? "1" : ""; $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").dispatchEvent(new Event("change", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
     box.append(use);
   } else if (r.v === 2) box.append(el("p", { class: "sub", text: "Pull value & rent (comps) before using these numbers in an offer." }));
   box.append(el("p", { class: "note", text: "AI analysis is decision support from the data BAP has, not legal or financial advice. Verify before you offer." }));
@@ -4855,7 +4974,7 @@ function aiRunSteps(mode, ctx) {
   const cost = (k) => price(k) != null ? " ($" + price(k).toFixed(2) + ")" : "";
   const steps = [];
   if (mode === "all" && ctx.propertyId && !ctx.freshValue) steps.push({ key: "valuation", label: "Value, rent & comps" + cost("valuation") });
-  if (mode === "all" && ctx.propertyId && !ctx.traced) steps.push({ key: "skiptrace", label: "Owner phones & emails" +
+  if (mode === "all" && ctx.propertyId && !ctx.traced && !ctx.wholesale) steps.push({ key: "skiptrace", label: "Owner phones & emails" +
     (price("skiptrace") != null ? " (from your plan's skip traces, or $" + price("skiptrace").toFixed(2) + " if found)" : "") });
   steps.push({ key: "ai", label: "AI deal summary" + cost("ai_analysis"), body: { lookups: mode === "all" } });
   return steps;
@@ -4878,6 +4997,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
       const avm = avmR && avmR.data, last = lastR && lastR.data;
       if (last && last.length) { renderAnalysis(box, last[0].result, last[0].created_at); run.textContent = "Run AI analysis again"; }
       return { propertyId, prices, traced: !!(pipeR && pipeR.data && pipeR.data.traced_at),
+        wholesale: !!wholesaleOf(pipeR && pipeR.data && pipeR.data.lead),
         freshValue: !!(avm && avm.at && (Date.now() - Date.parse(avm.at)) < 30 * 864e5) };
     })
     // couldn't tell what BAP already has: never guess a paid step, run the analysis alone
@@ -5011,6 +5131,7 @@ function flipTarget(i, T) { return Math.max(T.flip_min_profit, (i.arv || 0) * T.
 function dealVerdict(i, r, T) {
   if (i.strategy === "flip") {
     const tgt = flipTarget(i, T);
+    if (i.arv && !i.rehab) return { tone: "warn", title: "Add a rehab budget first", sub: "With $0 for repairs the profit is overstated. Enter an estimate to see whether it works." };
     if (r.profit >= tgt) return { tone: "good", title: "Good flip at this price", sub: "Clears your " + kfmt(tgt) + " profit target by " + kfmt(r.profit - tgt) };
     if (r.profit >= tgt * 0.5) return { tone: "warn", title: "Thin margin", sub: kfmt(tgt - r.profit) + " short of your " + kfmt(tgt) + " target. Negotiate the price down or trim the rehab." };
     if (r.profit > 0) return { tone: "bad", title: "Too thin to flip", sub: "Only " + kfmt(r.profit) + " profit. One surprise wipes it out." };
@@ -5100,8 +5221,9 @@ function bullet(label, value, target, max, fmt, goodWhen, note) {
 function bullets(i, r, T) {
   const box = el("div");
   if (i.strategy === "flip") {
-    const mao = i.arv * T.mao_pct / 100 - i.rehab;
-    if (i.arv && mao > 0) box.append(bullet("Your price vs. max offer (" + T.mao_pct + "% rule)", i.purchase, mao, Math.max(mao, i.purchase) * 1.15, kfmt, "below",
+    // same formula as the Offer tab: what a cash buyer pays at most (no assignment fee here, you're the buyer)
+    const mao = maxOffer(i.arv, T.mao_pct, i.rehab, 0).buyer;
+    if (i.arv && mao > 0) box.append(bullet("Your price vs. a cash buyer's max (ARV × " + T.mao_pct + "% − rehab)", i.purchase, mao, Math.max(mao, i.purchase) * 1.15, kfmt, "below",
       [kfmt(mao - i.purchase) + " of room under the max offer", kfmt(i.purchase - mao) + " over the max offer. Negotiate down."]));
     if (i.arv && r.loan) box.append(bullet("Loan as % of ARV (lenders cap ~" + T.max_loan_to_arv + "%)", r.loan / i.arv * 100, T.max_loan_to_arv, 100, (v) => pctf(v, 0), "below",
       ["Most hard-money lenders will fund this", "Above what most lenders fund. Expect to bring more cash."]));
@@ -5472,10 +5594,13 @@ function renderModelSection(leadId, dp, o) {
   const box = el("div"); const res = el("div"); const msg = el("span", { class: "sub", role: "status" });
   const field = (id, label, val, step) => el("label", {}, label, el("input", { id, inputmode: "decimal", value: val ?? "", "data-m": "1" }));
   const sel = (id, label, opts, val) => { const x = el("select", { id, "data-m": "1" }); for (const [k, t] of Object.entries(opts)) { const op = el("option", { value: k, text: t }); if (k === val) op.selected = true; x.append(op); } return el("label", {}, label, x); };
-  const arv0 = o.arv || avm.high || avm.value || "";
+  const ws = window.__wholesale;
+  // the ARV is after repairs: the saved offer, else the AI's ARV, else today's as-is value (not the top of its range)
+  const arv0 = o.arv || midOf(window.__lastAi && window.__lastAi.arv) || avm.value || "";
+  const rep0 = Number(o.repairs) > 0 ? o.repairs : (defaultRepairs(window.__lastAi, window.__prop) || {}).value;
   box.append(el("div", { class: "grid4" },
     sel("mStrat", "Strategy", STRATS, "flip"), sel("mFin", "Financing", FIN, "hard_money"),
-    field("mPurch", "Purchase price", o.mao ? Math.round(o.mao) : ""), field("mRehab", "Rehab budget", o.repairs ?? ""),
+    field("mPurch", "Purchase price", ws && ws.price ? Math.round(ws.price) : o.mao ? Math.round(o.mao) : ""), field("mRehab", "Rehab budget", rep0 ?? ""),
     field("mArv", "ARV (after repairs)", arv0), field("mMonths", "Project length (months)", 6),
     field("mBuyCc", "Buying closing costs (%)", 2), field("mHold", "Holding costs per month", 300),
     field("mSell", "Selling costs (% of ARV)", 8), field("mLtv", "Loan: % of purchase", 90),
