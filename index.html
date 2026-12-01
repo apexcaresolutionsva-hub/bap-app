@@ -1311,7 +1311,8 @@ $("fScore").addEventListener("input", () => { $("fScoreVal").textContent = $("fS
 let bizCache = null;
 async function biz(force) {
   if (bizCache && !force) return bizCache;
-  const { data } = await sb.rpc("my_business");
+  const { data, error } = await sb.rpc("my_business");
+  if (readFailed(error, "your business profile")) return bizCache || {};
   return (bizCache = data || {});
 }
 function sigText() {
@@ -1404,7 +1405,8 @@ const TRADE_OF = { "Roof": "roof", "HVAC": "hvac", "Electrical": "electrical", "
 async function renderRehabSection(leadId, dp) {
   dp.append(el("h3", { text: "Rehab estimate", style: "margin-top:16px" }));
   const box = el("div"); dp.append(box);
-  const { data } = await sb.rpc("rehab_for_lead", { p_lead: leadId });
+  const { data, error } = await sb.rpc("rehab_for_lead", { p_lead: leadId });
+  if (error) { box.append(el("p", { class: "msg err", text: "Couldn't load the rehab estimate, so it isn't shown (saving now could overwrite it). Close and reopen this property to try again." })); return; }
   let items = (data || []).map((x) => ({ ...x }));
   const tbl = el("div"), totalEl = el("div", { class: "mao", style: "margin:8px 0" }), msg = el("span", { class: "sub", role: "status" });
   const quick = el("div", { class: "chips", style: "margin:6px 0" });
@@ -2022,7 +2024,8 @@ $("mapQ").addEventListener("keydown", async (e) => {
   if (looksLikeAddress($("mapQ").value)) { e.preventDefault(); $("mapQ").blur(); await showAddressCard($("mapQ").value.trim()); return; }
   $("fQ").value = $("mapQ").value.trim();
   const f = filters();
-  const { data } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
+  const { data, error } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
+  if (error) { $("mapCount").textContent = "Couldn't search the map just now. Try again."; return; }
   const pts = (data && data.mode === "pins" ? data.items : []) || [];
   if (pts.length === 1) leadMap.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 17 });
   else if (pts.length > 1) {
@@ -2216,13 +2219,14 @@ async function showAddressCard(q, known, deal) {
   d4dMarker = new maplibregl.Marker({ color: "#0a66d9" }).setLngLat([a.lng, a.lat]).addTo(leadMap);
   // is it already a BAP lead? look in a tiny box around the point
   const d = 0.0007;
-  const { data } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 5 });
+  const { data, error: hitErr } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 5 });
   const hit = (data && data.mode === "pins" ? data.items : [])[0];
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
   if (deal) box.append(el("div", { class: "note", style: "margin:6px 0", text: listingLine(deal) }));
   if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
+  if (hitErr) box.append(el("div", { class: "sub", text: "Couldn't check whether this house is already in BAP just now." }));
   if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
     (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
   else box.append(el("div", { class: "sub", style: "margin:6px 0", text: "Not on BAP's distress lists yet." }));
@@ -2418,6 +2422,14 @@ function flashMsg(t) { let m = $("flashMsg"); if (!m) { m = el("div", { id: "fla
   const onPanel = $("drawer").classList.contains("open");   // with a property panel open, show the note on the panel, not behind it on the left
   m.style.left = onPanel ? "auto" : ""; m.style.right = onPanel ? "16px" : "";
   m.textContent = t; m.classList.remove("hidden"); clearTimeout(flashMsg._t); flashMsg._t = setTimeout(() => m.classList.add("hidden"), 4000); }
+// a read failed: say so instead of an empty or misleading screen (Dec 2026 audit: about 14 reads dropped the error and drew
+// "nothing here", "$0.00" or "that code isn't valid"). Returns true when there was an error.
+function readFailed(error, what) {
+  if (!error) return false;
+  try { console.warn("BAP read failed:", what, error); } catch (e) { /* no console */ }
+  flashMsg("Couldn't load " + what + ". Check your connection and try again.");
+  return true;
+}
 function fillKeyFacts(v) {   // backfill year / beds / baths / sq ft from the RentCast subject when county data lacks them
   const kf = $("keyFacts"); if (!kf || !v || !v.subject) return;
   const have = kf.textContent, s = v.subject, add = (t) => kf.append(el("span", { text: t }));
@@ -2613,7 +2625,8 @@ $("mState").onchange = () => loadMarket();
 $("mType").onchange = () => { mktStatesLoaded = false; $("mState").length = 1; loadMarket(); };
 async function loadPendingDeals() {
   const box = $("mPending"); box.textContent = "";
-  const { data } = await sb.rpc("pending_deals");
+  const { data, error } = await sb.rpc("pending_deals");
+  if (error) { box.append(el("p", { class: "msg err", text: "Couldn't load the deals waiting for approval. Reload to try again." })); return; }
   if (!data || !data.length) return;                 // owner only, and only when something is waiting
   box.append(el("h3", { style: "margin:4px 0", text: "Waiting for your approval (" + data.length + ")" }));
   for (const d of data) {
@@ -2782,7 +2795,8 @@ async function countiesPanel(uid) {
   host.append(list);
 
   // add a county
-  const { data: all } = await sb.rpc("lead_counties");
+  const { data: all, error: allErr } = await sb.rpc("lead_counties");
+  readFailed(allErr, "the county list");
   const dl = el("datalist", { id: "acctCountyList" });
   for (const c of all || []) dl.append(el("option", { value: c.county + ", " + c.states }));
   const pick = el("input", { type: "search", list: "acctCountyList", placeholder: "Type a county, like Tarrant", "aria-label": "Add a county", autocomplete: "off" });
@@ -4124,7 +4138,8 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   kind.onchange = sync; sync();
   const showRule = async () => {
     if (!st.value) { rule.textContent = ""; return; }
-    const { data } = await sb.rpc("contract_library", { p_state: st.value });
+    const { data, error } = await sb.rpc("contract_library", { p_state: st.value });
+    if (error) { rule.textContent = "Couldn't check this state's wholesaling rules just now. Check them before using a template."; return; }
     const s0 = (data || {}).state || {};
     const msgs = { license: "Warning: " + (s0.name || st.value) + " requires a real estate license to wholesale. Talk to a local attorney before using these templates there.",
       registration: (s0.name || st.value) + " requires wholesalers to register. Register before marketing contracts there.",
@@ -4182,7 +4197,9 @@ async function generateDocs(c, leadId, msg) {
   if (!B.business_name) buyerName = prompt("Your buying name as it should appear on the contract (company or person). Tip: save it once in Services > My business profile.", buyerName) || "";
   if (!buyerName) return;
   try { localStorage.setItem("bapBuyerName", buyerName); } catch (e) { /* storage blocked */ }
-  const svc = await servicePrices(); const price = svc.contract_template ? Number(svc.contract_template.my_price) : 0;
+  const svc = await servicePrices();
+  if (svc.failed) { msg.textContent = "Couldn't load the contract price, so nothing was generated. Try again."; return; }
+  const price = svc.contract_template ? Number(svc.contract_template.my_price) : 0;
   if (!confirm("Generate \"" + main.name + "\"" + (addenda.length ? " plus " + addenda.length + " required addendum (free)" : "") +
     "? Contract templates are $" + price.toFixed(2) + " per contract; regenerating the same one later is free.")) return;
   msg.textContent = "Preparing documents…";
@@ -4335,7 +4352,8 @@ let libStatesLoaded = false;
 async function renderContractLibrary() {
   const sel = $("dLibState");
   if (!libStatesLoaded) {
-    const { data } = await sb.rpc("list_states");
+    const { data, error } = await sb.rpc("list_states");
+    if (error) { $("dLibList").textContent = "Couldn't load the list of states. Close and reopen this tab to try again."; return; }
     for (const x of data || []) sel.append(el("option", { value: x.code, text: x.name }));
     sel.value = (window.__prop && window.__prop.state) || "VA";
     sel.onchange = renderContractLibrary; libStatesLoaded = true;
@@ -4516,7 +4534,11 @@ async function renderMailSection(leadId, propertyId, dp, ws) {
   };
 }
 async function servicePrices() {
-  if (!svcCache) { const { data } = await sb.rpc("my_services"); svcCache = Object.fromEntries((data || []).map((x) => [x.key, x])); }
+  if (!svcCache) {
+    const { data, error } = await sb.rpc("my_services");
+    if (readFailed(error, "service prices")) return Object.defineProperty({}, "failed", { value: true });   // not enumerable: lists stay empty
+    svcCache = Object.fromEntries((data || []).map((x) => [x.key, x]));
+  }
   return svcCache;
 }
 const SVC_NAMES = { ai_analysis: "AI deal analysis", skiptrace: "Skip trace", valuation: "Value & rent", contract_template: "Contract template" };
@@ -4550,7 +4572,8 @@ function ambCodeBox(mine) {
   let stored = ""; try { stored = localStorage.getItem("bapJoin") || ""; } catch (e) { /* private mode */ }
   const check = async (code) => {
     note.textContent = "";
-    const { data: r } = await sb.rpc("code_entry", { p_code: code });
+    const { data: r, error } = await sb.rpc("code_entry", { p_code: code });
+    if (error) { note.textContent = "Couldn't check the code just now. Try again."; return; }
     if (code === stored) { try { localStorage.removeItem("bapJoin"); } catch (e) { /* private mode */ } }
     if (r && r.ok && r.kind === "join") { ambJoinForm(form, code); return; }
     if (r && r.ok && r.kind === "employee") { renderAccount(); return; }
@@ -4636,7 +4659,8 @@ async function employeePanel(box) {
 }
 async function empAdmin(box) {
   box.textContent = "";
-  const { data: d } = await sb.rpc("admin_employees");
+  const { data: d, error: dErr } = await sb.rpc("admin_employees");
+  if (dErr) { box.append(el("p", { class: "msg err", text: "Couldn't load employees. Reload to try again." })); return; }
   if (!d) return;
   const msg = el("p", { class: "sub", role: "status" });
   const upd = async (args) => {
@@ -4701,7 +4725,8 @@ async function ambAdmin(box) {
         "Nothing else in BAP mentions the program. Changing the word turns the old link off." }),
       el("div", { style: "display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 10px" }, nw, ch));
   }
-  const { data: list } = await sb.rpc("admin_ambassadors");
+  const { data: list, error: listErr } = await sb.rpc("admin_ambassadors");
+  if (listErr) { box.append(el("p", { class: "msg err", text: "Couldn't load ambassadors. Reload to try again." })); return; }
   if (!list || !list.length) box.append(el("p", { class: "sub", text: "No ambassadors yet. Share the invite link, or add one by hand below." }));
   for (const a of list || []) {
     const row = el("div", { style: "border:1px solid currentColor;border-radius:10px;padding:8px 10px;margin:0 0 8px" });
@@ -4841,7 +4866,8 @@ async function loadBilling() {
 /* ---------- System health (owner only): BAP's watchdog, every check green / yellow / red ---------- */
 async function loadHealth() {
   const box = $("healthPanel"); if (!box) return;
-  const { data: h } = await sb.rpc("watchdog_status");
+  const { data: h, error } = await sb.rpc("watchdog_status");
+  if (error) { box.style.display = ""; box.textContent = "Couldn't load system health. Reload to try again."; return; }
   if (!h || !h.checks) { box.style.display = "none"; return; }          // only BAP's own account sees this
   box.style.display = ""; box.textContent = "";
   const icon = { ok: "\u2705", warn: "\ud83d\udfe1", fail: "\ud83d\udd34" };
@@ -4872,8 +4898,9 @@ async function loadServices() {
     el("td", { class: "num", text: "$" + Number(x.my_price).toFixed(2) }), el("td", { class: "num", text: "$" + Number(x.price_member).toFixed(2) }),
     el("td", { class: "num", text: "$" + Number(x.price_nonmember).toFixed(2) })));
   if (!list.length) rows.append(el("tr", {}, el("td", { colspan: "5", class: "sub", text: "Add a lead to your pipeline first to set up your account." })));
-  const { data: use } = await sb.rpc("my_usage");
+  const { data: use, error: useErr } = await sb.rpc("my_usage");
   const ur = $("useRows"); ur.textContent = ""; let total = 0;
+  if (useErr) { ur.append(el("tr", { style: "cursor:default" }, el("td", { colspan: "3", class: "msg err", text: "Couldn't load this month's usage. Reload to try again." }))); return; }
   for (const u of use || []) { total += Number(u.charged); ur.append(el("tr", { style: "cursor:default" }, el("td", { text: SVC_NAMES[u.feature] || u.feature }),
     el("td", { class: "num", text: String(u.uses) }), el("td", { class: "num", text: "$" + Number(u.charged).toFixed(2) }))); }
   ur.append(el("tr", { style: "cursor:default" }, el("td", {}, el("b", { text: "Total" })), el("td"), el("td", { class: "num" }, el("b", { text: "$" + total.toFixed(2) }))));
@@ -5115,8 +5142,9 @@ const TARGET_DEFAULTS = { flip_min_profit: 25000, flip_min_pct_arv: 10, rental_m
 let targetsCache = null;
 async function dealTargets(force) {
   if (targetsCache && !force) return targetsCache;
-  const { data } = await sb.rpc("my_deal_targets");
+  const { data, error } = await sb.rpc("my_deal_targets");
   const t = { ...TARGET_DEFAULTS };
+  if (readFailed(error, "your deal targets (using BAP's defaults for now)")) return t;
   for (const [k, v] of Object.entries(data || {})) if (v != null && isFinite(Number(v))) t[k] = Number(v);
   return (targetsCache = t);
 }
@@ -5467,7 +5495,8 @@ async function loanPackageForm(mount, lenders) {
   const exit = el("select", { "data-k": "exit" }, ...[["flip", "Fix & flip (sell after rehab)"], ["rental", "Hold as a rental (refinance later)"], ["wholesale", "Wholesale / double close"]].map(([v, t]) => el("option", { value: v, text: t })));
   form.append(el("label", {}, "Exit plan", exit));
   const from = el("select", {}, el("option", { value: "", text: "Fill from a saved deal…" }));
-  const { data: models } = await sb.rpc("my_deal_models", { p_limit: 50 });
+  const { data: models, error: modelsErr } = await sb.rpc("my_deal_models", { p_limit: 50 });
+  readFailed(modelsErr, "your saved deals");
   const seen = new Set();
   for (const m of models || []) { if (seen.has(m.lead_id)) continue; seen.add(m.lead_id); from.append(el("option", { value: String(seen.size - 1), text: (m.address_line || "Property") + " · " + (STRAT_SHORT[m.strategy] || m.strategy) })); from["m" + (seen.size - 1)] = m; }
   const set = (k, v) => { const i = form.querySelector('[data-k="' + k + '"]'); if (i && v != null && v !== "") i.value = v; };
@@ -5709,8 +5738,9 @@ async function lenderPacket(leadId, last, msg) {
 
 /* ---------- saved lists ---------- */
 async function loadSaved(selectName) {
-  const { data } = await sb.from("saved_lists").select("id,name,filters").order("name");
+  const { data, error } = await sb.from("saved_lists").select("id,name,filters").order("name");
   const sel = $("savedSel"); sel.textContent = ""; sel.append(el("option", { value: "", text: "Choose a saved list" }));
+  if (readFailed(error, "your saved lists")) return;
   for (const s of data || []) { const o = el("option", { value: s.id, text: s.name }); o.dataset.filters = JSON.stringify(s.filters); sel.append(o); }
   if (selectName) [...sel.options].forEach((o) => { if (o.text === selectName) sel.value = o.value; });
 }
