@@ -1693,7 +1693,7 @@ async function renderPublicDeal(slug) {
     row("Rehab estimate", money(data.rehab_est)), row("Spread before costs", spread != null ? money(spread) : null),
     row("Beds / baths", data.beds ? data.beds + " / " + (data.baths ?? "?") : null), row("Size", data.sqft ? Number(data.sqft).toLocaleString("en-US") + " sq ft" : null),
     row("Year built", data.year_built)));
-  const comps = (data.comps || []).length ? el("table", { style: "min-width:0;font-size:14px" }, el("thead", {}, el("tr", {}, el("th", { text: "Recent sale" }), el("th", { class: "num", text: "Price" }), el("th", { class: "num", text: "Miles" }))),
+  const comps = (data.comps || []).length ? el("table", { style: "min-width:0;font-size:14px" }, el("thead", {}, el("tr", {}, el("th", { text: "Nearby comp" }), el("th", { class: "num", text: "Price" }), el("th", { class: "num", text: "Miles" }))),
     el("tbody", {}, ...data.comps.map((c) => el("tr", { style: "cursor:default" }, el("td", { text: c.address || "" }), el("td", { class: "num", text: money(c.price) }), el("td", { class: "num", text: c.miles ?? "" }))))) : null;
   const tx = (data.state || "TX") === "TX";
   box.append(
@@ -1702,7 +1702,7 @@ async function renderPublicDeal(slug) {
     el("div", { class: "sub", text: [data.city, data.state, data.zip].filter(Boolean).join(", ") + (data.county ? " · " + data.county + " County" : "") }),
     el("div", { class: "mao", style: "margin:12px 0", text: money(data.asking_price) }),
     t, data.summary ? el("p", { style: "white-space:pre-wrap;margin-top:12px", text: data.summary }) : null,
-    comps ? el("h3", { text: "Comparable sales" }) : null, comps,
+    comps ? el("h3", { text: "Nearby comparable homes" }) : null, comps,
     data.contact ? el("div", { class: "panel" }, el("b", { text: "Interested? " }), ...linkifyContact(data.contact)) : null,
     el("p", { class: "note", style: "margin-top:16px", text: (tx ? "Notice (Texas Occupations Code §1101.0045): " : "Notice: ") +
       "The seller of this listing holds an equitable interest in a contract to buy this property and is offering that contract interest, not the property itself. The seller of this listing does not hold legal title to the property and is not the owner's agent. Buyers should verify all figures and inspect the property." }),
@@ -3672,7 +3672,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
     const comps = v.comps || [];
     if (comps.length) {
       const t = el("table", { style: "min-width:0;margin-top:8px;font-size:13px" },
-        el("thead", {}, el("tr", {}, el("th", { text: "Comparable" }), el("th", { class: "num", text: "Price" }),
+        el("thead", {}, el("tr", {}, el("th", { text: "Nearby listing" }), el("th", { class: "num", text: "Price" }),
           el("th", { class: "num", text: "Bd/Ba" }), el("th", { class: "num", text: "Sq ft" }), el("th", { class: "num", text: "Built" }),
           el("th", { class: "num", text: "Miles" }), el("th", { class: "num", text: "Match" }))));
       const tb = el("tbody");
@@ -3683,7 +3683,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
         el("td", { class: "num", text: c.match != null ? c.match + "%" : "" })));
       t.append(tb); vbox.append(el("div", { class: "table-wrap", style: "margin-top:6px" }, t));
     }
-    vbox.append(el("p", { class: "note", text: "This is today's as-is value. Your ARV (after repairs) is usually higher: judge it from the best renovated comps above." }));
+    vbox.append(el("p", { class: "note", text: "This is today's as-is value. RentCast's comps are listings (asking prices), not recorded sales. Your ARV (after repairs) is usually higher: judge it from the best renovated comps above." }));
   };
   const vbtn = el("button", { class: "ghost small", type: "button", text: "Get value & rent" });
   vbtn.onclick = async () => {
@@ -4547,12 +4547,29 @@ function renderAnalysis(box, a, at) {
     if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
     if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
     row("Value source", r.value_source);
+    if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
+    if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
     if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
     if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
     if (r.exit && r.exit.best) row("Best exit", r.exit.best + (r.exit.why ? ". " + r.exit.why : "") + (r.exit.backup ? " Backup: " + r.exit.backup : ""));
     row("Deadline", r.deadline);
     if (r.contact) row("Contact", [r.contact.allowed, r.contact.how].filter(Boolean).join(". "));
     box.append(dl);
+    const cu = r.comps_used || [];
+    if (cu.length) { // the comps behind the ARV basis: sold vs listing, closest first, with what's off about each
+      box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Comps used (" + cu.length + ")" }));
+      const t = el("table", { style: "min-width:0;margin-top:4px;font-size:13px" }, el("thead", {}, el("tr", {}, el("th", { text: "Comp" }), el("th", { text: "Type" }),
+        el("th", { class: "num", text: "Price" }), el("th", { class: "num", text: "Sq ft" }), el("th", { class: "num", text: "Miles" }))));
+      const tb = el("tbody");
+      for (const c of cu) tb.append(el("tr", { style: "cursor:default" },
+        el("td", {}, c.address || "", c.flags && c.flags.length ? el("div", { class: "sub", style: "font-size:12px", text: c.flags.join(", ") }) : null),
+        el("td", { text: (c.kind === "sold" ? "Sold" : "Listing") + (c.date ? " " + c.date : "") }),
+        el("td", { class: "num", text: c.price ? money(c.price) : "" }), el("td", { class: "num", text: c.sqft ? Number(c.sqft).toLocaleString("en-US") : "" }),
+        el("td", { class: "num", text: c.miles ?? "" })));
+      t.append(tb); box.append(el("div", { class: "table-wrap" }, t));
+      if (r.comps_dropped && r.comps_dropped.length) box.append(el("div", { class: "sub", style: "font-size:12px", text: "Left out " + r.comps_dropped.length + ": " +
+        r.comps_dropped.slice(0, 4).map((d) => (d.address || "").split(",")[0] + " (" + d.reason + ")").join("; ") + (r.comps_dropped.length > 4 ? "…" : "") }));
+    }
     if (r.check_first && r.check_first.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Check before you offer" }));
       const cl = el("ul", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const c of r.check_first) cl.append(el("li", { text: c })); box.append(cl); }
     if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Ask the owner" }));
@@ -4819,7 +4836,7 @@ function bullets(i, r, T) {
   }
   return box;
 }
-// comps strip: every recent sale as a dot on one price line, with your ARV and the estimate range marked
+// comps strip: every comp as a dot on one price line, with your ARV and the estimate range marked
 function compsStrip(i, avm) {
   const comps = (avm && avm.comps || []).map((c) => Number(c.price)).filter((v) => v > 0);
   if (comps.length < 2 || !i.arv) return null;
@@ -4829,14 +4846,14 @@ function compsStrip(i, avm) {
   const box = el("div", { style: "position:relative;height:58px;margin:6px 8px 0" },
     el("div", { style: "position:absolute;top:22px;left:0;right:0;height:2px;background:#c3c9d1" }));
   if (avm.low && avm.high) box.append(el("div", { title: "Value estimate range", style: `position:absolute;top:14px;height:18px;left:${p(avm.low)}%;width:${p(avm.high) - p(avm.low)}%;background:#e6f4ec;border-radius:3px;-webkit-print-color-adjust:exact;print-color-adjust:exact` }));
-  for (const v of comps) box.append(el("div", { title: money(v) + " sale", style: `position:absolute;top:17px;left:calc(${p(v)}% - 6px);width:12px;height:12px;border-radius:50%;background:${C.blue};border:2px solid var(--bg,#fff);-webkit-print-color-adjust:exact;print-color-adjust:exact` }));
+  for (const v of comps) box.append(el("div", { title: money(v) + " comp", style: `position:absolute;top:17px;left:calc(${p(v)}% - 6px);width:12px;height:12px;border-radius:50%;background:${C.blue};border:2px solid var(--bg,#fff);-webkit-print-color-adjust:exact;print-color-adjust:exact` }));
   box.append(el("div", { style: `position:absolute;top:8px;left:calc(${p(i.arv)}% - 1px);width:2px;height:30px;background:var(--ink,#16202b)` }),
     el("div", { style: `position:absolute;top:40px;left:${Math.min(80, Math.max(0, p(i.arv) - 12))}%;font-size:11px;white-space:nowrap`, text: "Your ARV " + kfmt(i.arv) }),
     el("div", { style: "position:absolute;top:40px;left:0;font-size:11px;color:var(--muted,#5b6876)", text: kfmt(lo) }),
     el("div", { style: "position:absolute;top:40px;right:0;font-size:11px;color:var(--muted,#5b6876)", text: kfmt(hi) }));
-  const msg = above >= Math.ceil(comps.length / 2) ? [C.good, above + " of " + comps.length + " recent sales are at or above your ARV."]
-    : [C.bad, "Only " + above + " of " + comps.length + " recent sales reach your ARV. It may be too high."];
-  return el("div", {}, box, el("div", { style: `font-size:12px;margin-top:4px;color:${msg[0]}`, text: msg[1] + " Green band = value estimate range; dots = recent sales." }));
+  const msg = above >= Math.ceil(comps.length / 2) ? [C.good, above + " of " + comps.length + " comps are at or above your ARV."]
+    : [C.bad, "Only " + above + " of " + comps.length + " comps reach your ARV. It may be too high."];
+  return el("div", {}, box, el("div", { style: `font-size:12px;margin-top:4px;color:${msg[0]}`, text: msg[1] + " Green band = value estimate range; dots = comps (RentCast listings)." }));
 }
 // what-if grid: result across the two numbers most likely to be wrong
 function whatIf(i, T) {
@@ -4863,7 +4880,7 @@ function renderDealViz(box, i, r, T, avm) {
     sectionTitle(i.strategy === "flip" ? "Where the sale price goes" : "Where the rent goes each month"), waterfall(waterfallSteps(i, r)),
     sectionTitle("How it measures up"), bullets(i, r, T));
   const cs = compsStrip(i, avm);
-  if (cs) box.append(sectionTitle("Do recent sales support your ARV?"), cs);
+  if (cs) box.append(sectionTitle("Do the comps support your ARV?"), cs);
   if (i.strategy === "flip" ? i.arv && i.rehab : i.rent) box.append(sectionTitle(i.strategy === "flip" ? "What if the ARV or rehab is off?" : "What if the rent or rate is off?"), whatIf(i, T));
 }
 
@@ -5275,7 +5292,7 @@ async function lenderPacket(leadId, last, msg) {
     "<h2>Property</h2><table>" + row("Year built", p.year_built) + row("Size", p.sqft ? Number(p.sqft).toLocaleString("en-US") + " sq ft" : "") +
     row("Beds / baths", p.beds ? p.beds + " / " + (p.baths ?? "") : "") + row("County assessed value", money(p.assessed_value)) +
     row("Market estimate (as-is)", avm.value ? money(avm.value) + " (" + money(avm.low) + " to " + money(avm.high) + ")" : "") + row("Market rent estimate", avm.rent ? money(avm.rent) + "/mo" : "") + "</table>" +
-    (comps ? "<h2>Comparable sales</h2><table><tr><th>Address</th><th class=n>Price</th><th class=n>Sq ft</th><th class=n>Miles</th></tr>" + comps + "</table>" : "") +
+    (comps ? "<h2>Nearby comparable homes (listings)</h2><table><tr><th>Address</th><th class=n>Price</th><th class=n>Sq ft</th><th class=n>Miles</th></tr>" + comps + "</table>" : "") +
     (a && a.headline ? "<h2>Deal summary</h2><p>" + esc(a.headline) + "</p>" + (a.arv && a.arv.basis ? "<p><b>ARV basis:</b> " + esc(a.arv.basis) + "</p>" : "") : "") +
     "<h2>Borrower</h2><p>" + esc(who || "____________________") + "</p><p style='color:#666;font-size:9pt'>Figures are estimates prepared by the borrower with BAP; lenders should verify value, title and condition.</p></body></html>";
   const w = window.open("", "_blank");
