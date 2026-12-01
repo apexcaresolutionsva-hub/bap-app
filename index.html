@@ -2543,6 +2543,9 @@ $("fClear").onclick = () => { applyFilters({}); refresh(); };
 /* ---------- pipeline ---------- */
 const STAGES = { new: "New", researching: "Researching", contacted: "Contacted", negotiating: "Negotiating",
   under_contract: "Under contract", marketing: "Marketing to buyers", assigned: "Assigned", closed: "Closed", dead: "Dead" };
+const PASS_REASONS = { not_motivated: "Owner not motivated", price_too_high: "Price too high", no_equity: "Not enough equity",
+  bad_condition: "Condition too rough", no_contact: "Couldn't reach the owner", already_sold: "Already sold or listed",
+  wrong_info: "Wrong info on the lead", not_a_fit: "Not a fit for me", other: "Other" };
 const ACTIVE = ["new", "researching", "contacted", "negotiating", "under_contract", "marketing", "assigned"];
 let pStage = "active";
 function setView(v, fromHistory) {
@@ -3329,10 +3332,15 @@ async function renderPipePanel(propertyId, pp) {
   for (const [v, t] of Object.entries(STAGES)) { const o = el("option", { value: v, text: t }); if (v === L.stage) o.selected = true; stage.append(o); }
   const next = el("input", { type: "datetime-local", id: "ppNext", value: localInput(L.next_action_at) });
   const note = el("textarea", { id: "ppNote", placeholder: "What happened? e.g. Left voicemail, owner wants $180k" });
+  // why a lead was passed on: BAP's score learns from these (migration 089)
+  const why = el("select", { id: "ppWhy" }, el("option", { value: "", text: "Pick a reason (helps BAP's score learn)" }),
+    ...Object.entries(PASS_REASONS).map(([v, t]) => el("option", { value: v, text: t })));
+  const whyRow = el("label", { class: stage.value === "dead" ? "" : "hidden" }, "Why passed?", why);
+  stage.addEventListener("change", () => whyRow.classList.toggle("hidden", stage.value !== "dead"));
   const save = el("button", { class: "primary", type: "button", text: "Save" });
   const msg = el("span", { class: "sub", role: "status" });
   pp.append(el("div", { class: "row2" }, el("label", {}, "Stage", stage), el("label", {}, "Next follow-up", next)),
-    el("label", {}, "Note", note), el("div", { class: "row2", style: "margin-top:10px" }, save, msg));
+    whyRow, el("label", {}, "Note", note), el("div", { class: "row2", style: "margin-top:10px" }, save, msg));
   save.onclick = async () => {
     save.disabled = true; msg.textContent = "Saving…";
     const args = { p_lead: L.id, p_stage: stage.value !== L.stage ? stage.value : null, p_note: note.value,
@@ -3340,6 +3348,10 @@ async function renderPipePanel(propertyId, pp) {
     const r = await sb.rpc("update_lead", args);
     save.disabled = false;
     if (r.error) { msg.textContent = "Couldn't save: " + r.error.message; return; }
+    if (stage.value === "dead" && why.value) {
+      const w = await sb.from("leads").update({ outcome_reason: why.value }).eq("id", L.id);
+      if (w.error) { msg.textContent = "Saved, but the reason didn't save: " + w.error.message; return; }
+    }
     renderPipePanel(propertyId, pp);
     if (!$("pipe").classList.contains("hidden")) loadPipeline();
   };
@@ -4933,6 +4945,16 @@ function wholesaleRows(w) {
   }
   return rows;
 }
+// equity next to the ARV: the mortgage record from a Work this lead order, or the free county estimate, labelled
+function equityLine(e) {
+  if (!e) return "";
+  if (e.pct == null) return e.source || "";
+  const parts = [(e.estimate ? "About " : "") + e.pct + "% equity"];
+  if (e.equity != null) parts[0] += " (" + money(e.equity) + ")";
+  if (e.free_clear) parts.push("no open mortgage");
+  else if (e.loan_balance != null) parts.push((e.estimate ? "loan about " : "loan balance ") + money(e.loan_balance));
+  return parts.join(", ") + ". " + (e.source || "") + (e.checked ? " (" + e.checked + ")" : "");
+}
 function renderAnalysis(box, a, at) {
   box.textContent = "";
   if (!a) return;
@@ -4958,6 +4980,7 @@ function renderAnalysis(box, a, at) {
     row("Value source", r.value_source);
     if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
     if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
+    if (r.equity) row("Equity", equityLine(r.equity));
     if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
     if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
     if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
