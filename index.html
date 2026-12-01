@@ -1743,6 +1743,8 @@ function mapFeatures(data) {
     return { type: "Feature", geometry: { type: "Point", coordinates: [it.lng, it.lat] }, properties: props };
   }));
 }
+// what the "not covered" note's button does, in plain words: the count costs the member nothing; adding is what's paid
+const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
 let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
 async function refreshMap() {
   if (!mapReady) return;
@@ -1758,17 +1760,17 @@ async function refreshMap() {
   const n = Number(data.total || 0), active = filtersActive(f);
   $("mapCount").textContent = n.toLocaleString("en-US") + (n === 1 ? " lead" : " leads") + " in view";
   const me = $("mapEmpty");
-  if (n === 0 && !drawArea && !emptyNoteClosed) {
+  if (n === 0 && !drawArea && !emptyNoteClosed && !mapCardOpen) {     // not over an address or lead card the member opened
     me.textContent = ""; me.classList.remove("more");
     const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
-      : "BAP's free county data doesn't cover this area yet. " });
+      : "BAP has no county lists for this area yet. " });
     me.append(lead,
-      el("button", { class: "small", type: "button", text: "Check nationwide leads here (free)", onclick: () => $("natBtn").click() }),
+      el("button", { class: "small", type: "button", text: "Count nationwide leads here", onclick: () => $("natBtn").click() }),
       el("button", { class: "ghost small", type: "button", text: "What's this?", onclick: () => me.classList.toggle("more") }),
-      el("span", { class: "help", text: "Nationwide leads cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Checking is free: you see how many there are and what adding them would cost before anything is added. Each property you add uses one nationwide lead from your plan. The Nationwide leads button at the bottom of the map does the same." }),
+      el("span", { class: "help", text: NATIONWIDE_HELP }),
       el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
     me.classList.remove("hidden");
-    if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP doesn't have " + nm + " yet. "; });
+    if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP has no county lists for " + nm + " yet. "; });
   } else me.classList.add("hidden");
   // the list always works: it shows the leads in the map view (plus any filters)
   $("listBtn").disabled = n === 0;
@@ -2189,12 +2191,20 @@ async function geocodeAddress(q) {
 }
 let d4dMarker = null, d4dPopup = null;
 // what the map's "Add to my pipeline" sends: the pin goes along only when the house number matched exactly
-function addPayload(a, st) {
-  const p = { address: a.street, city: a.city, zip: a.zip, state: st, county: a.county, note: "Driving for dollars" };
+// from a wholesaler's Deals for sale listing, the listing goes along instead of the "Driving for dollars" note
+function addPayload(a, st, deal) {
+  const p = { address: a.street, city: a.city, zip: a.zip, state: st, county: a.county };
+  if (deal && deal.id) p.market_deal_id = deal.id; else p.note = "Driving for dollars";
   if (a.exact && Number.isFinite(a.lat) && Number.isFinite(a.lng)) { p.lat = a.lat; p.lng = a.lng; }
   return p;
 }
-async function showAddressCard(q, known) {
+// one line about a wholesaler's listing: who, asking, their ARV
+function listingLine(d) {
+  if (!d) return "";
+  const parts = [d.price != null ? "asking " + money(d.price) : "", d.arv != null ? "their ARV " + money(d.arv) : ""].filter(Boolean);
+  return "Wholesaler listing" + (d.company || d.source_name ? ": " + (d.company || d.source_name) : "") + (parts.length ? " · " + parts.join(" · ") : "");
+}
+async function showAddressCard(q, known, deal) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
   leadMap.flyTo({ center: [a.lng, a.lat], zoom: 17 });
@@ -2207,6 +2217,7 @@ async function showAddressCard(q, known) {
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
+  if (deal) box.append(el("div", { class: "note", style: "margin:6px 0", text: listingLine(deal) }));
   if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
   if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
     (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
@@ -2227,7 +2238,7 @@ async function showAddressCard(q, known) {
       const st = stateCode(a.state);
       if (!st) { msg.textContent = "Couldn't tell the state for this address. Search it again with the state, like \"204 McClendon St, Oglethorpe GA\"."; return; }
       add.disabled = true; msg.textContent = "Adding…";
-      const r = await sb.rpc("add_my_property", { p: addPayload(a, st) });
+      const r = await sb.rpc("add_my_property", { p: addPayload(a, st, deal) });
       if (r.error) { msg.textContent = "Couldn't add: " + r.error.message; add.disabled = false; return; }
       msg.textContent = "Added. Opening it now.";
       if (typeof loadPipeline === "function") loadPipeline();
@@ -2237,6 +2248,7 @@ async function showAddressCard(q, known) {
   }
   if (d4dPopup) d4dPopup.remove();
   d4dPopup = showMapCard(new maplibregl.Popup({ offset: 28, maxWidth: "300px" }).setLngLat([a.lng, a.lat]).setDOMContent(box));
+  $("mapEmpty").classList.add("hidden");     // the "no county lists" note isn't about this one house
 }
 
 /* ---------- market switcher: built from the data, so every county with real leads shows up on its own ---------- */
@@ -2581,7 +2593,7 @@ async function loadMarket() {
     const row = el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" });
     const gq = encodeURIComponent(where);
     const open = el("button", { type: "button", class: "primary small", text: "Open in BAP" });
-    open.onclick = async () => { setView("leads"); $("mapQ").value = where; await showAddressCard(where); };
+    open.onclick = async () => { setView("leads"); $("mapQ").value = where; await showAddressCard(where, null, d.source_kind === "wholesaler" ? d : null); };
     row.append(open);
     row.append(el("a", { href: d.lat ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lng}` : `https://www.google.com/maps/search/?api=1&query=${gq}`, target: "_blank", rel: "noopener", text: "Map" }));
     if (d.lat) row.append(el("a", { href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lng}`, target: "_blank", rel: "noopener", text: "Street View" }));
@@ -3048,7 +3060,7 @@ function openNational() {
   { const fp = (filters().ptypes || []).filter((x) => x !== "unknown"); if (fp.length === 1 && [...ptype.options].some((o) => o.value === fp[0])) ptype.value = fp[0]; }
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " properties" })));
   max.value = "50";
-  const check = el("button", { type: "button", class: "primary small", text: "Check how many (free)" });
+  const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
   const pull = el("button", { type: "button", class: "primary small hidden", text: "Add to my map" });
   const msg = el("p", { class: "sub", role: "status" });
   const out = el("div");
@@ -3259,6 +3271,18 @@ async function renderPipePanel(propertyId, pp) {
   }
   const L = data.lead;
   pp.append(el("h3", { text: "In your pipeline" }));
+  const li = L.listing || (L.source === "wholesaler" ? { company: String(L.source_detail || "").replace(/^Wholesaler:?\s*/i, ""), price: L.asking_price, arv: L.stated_arv } : null);
+  if (li) {
+    const who = [li.contact_name, li.contact_phone, li.contact_email].filter(Boolean).join(" · ");
+    const box = el("div", { class: "note", style: "margin:4px 0 10px" }, el("div", { text: listingLine({ ...li, price: L.asking_price ?? li.price, arv: L.stated_arv ?? li.arv }) }));
+    if (who) box.append(el("div", { class: "sub", text: "Contact: " + who }));
+    const links = el("div", { style: "display:flex;gap:10px;margin-top:4px" });
+    if (li.contact_email) links.append(el("a", { href: "mailto:" + li.contact_email, text: "Email" }));
+    if (li.contact_phone) links.append(el("a", { href: "tel:" + String(li.contact_phone).replace(/[^0-9+]/g, ""), text: "Call" }));
+    if (li.url) links.append(el("a", { href: li.url, target: "_blank", rel: "noopener", text: "View listing" }));
+    if (links.childNodes.length) box.append(links);
+    pp.append(box);
+  }
   const stage = el("select", { id: "ppStage" });
   for (const [v, t] of Object.entries(STAGES)) { const o = el("option", { value: v, text: t }); if (v === L.stage) o.selected = true; stage.append(o); }
   const next = el("input", { type: "datetime-local", id: "ppNext", value: localInput(L.next_action_at) });
@@ -4774,6 +4798,17 @@ async function loadServices() {
   ur.append(el("tr", { style: "cursor:default" }, el("td", {}, el("b", { text: "Total" })), el("td"), el("td", { class: "num" }, el("b", { text: "$" + total.toFixed(2) }))));
 }
 const VERDICT = { pursue: "Pursue", maybe: "Maybe", pass: "Pass" };
+// a wholesaler's contract: their price, and their ARV next to BAP's own value
+function wholesaleRows(w) {
+  if (!w) return [];
+  const rows = [["Wholesaler's price", money(w.asking) + (w.seller ? " from " + w.seller : "")]];
+  if (w.wholesaler_arv != null || w.bap_value != null) {
+    const gap = w.arv_gap != null && Math.abs(w.arv_gap) >= 1000 ? " (" + money(Math.abs(w.arv_gap)) + (w.arv_gap > 0 ? " higher" : " lower") + " than BAP's)" : "";
+    rows.push(["ARV check", (w.wholesaler_arv != null ? "They say " + money(w.wholesaler_arv) + gap : "They gave no ARV") +
+      (w.bap_value != null ? ". BAP's value " + money(w.bap_value) + (w.bap_value_basis ? " (" + w.bap_value_basis + ")" : "") : ". BAP has no value from comps yet")]);
+  }
+  return rows;
+}
 function renderAnalysis(box, a, at) {
   box.textContent = "";
   if (!a) return;
@@ -4792,6 +4827,7 @@ function renderAnalysis(box, a, at) {
     if (r.why && r.why.length) { const ul = el("ul", { style: "margin:6px 0 6px 18px;padding:0;font-size:14px" }); for (const w of r.why) ul.append(el("li", { text: w })); box.append(ul); }
     const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
     const row = (k, v) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0", text: v })); };
+    for (const [k, v] of wholesaleRows(r.wholesale)) row(k, v);
     if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
     if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
     row("Value source", r.value_source);
@@ -4820,7 +4856,7 @@ function renderAnalysis(box, a, at) {
     }
     if (r.check_first && r.check_first.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Check before you offer" }));
       const cl = el("ul", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const c of r.check_first) cl.append(el("li", { text: c })); box.append(cl); }
-    if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Ask the owner" }));
+    if (r.questions && r.questions.length) { box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: r.wholesale ? "Ask the wholesaler" : "Ask the owner" }));
       const ol = el("ol", { style: "margin:4px 0 8px 18px;padding:0;font-size:14px" }); for (const q of r.questions) ol.append(el("li", { text: q })); box.append(ol); }
   } else {
     // older analyses (before Nov 2026) keep their original layout

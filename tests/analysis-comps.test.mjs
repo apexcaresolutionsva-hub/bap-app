@@ -18,7 +18,7 @@ function load() {
   }
   const document = { createElement: (t) => new FakeNode(t), createTextNode: (t) => ({ nodeType: 3, text: t }) };
   const src = slice("const el = (tag, attrs = {}, ...kids) => {", "\n};") + "\n" +
-    slice("const VERDICT = {", "};") + "\n" + slice("function renderAnalysis(box, a, at) {", "\n}");
+    slice("const VERDICT = {", "};") + "\n" + slice("function wholesaleRows(w) {", "\n}\n") + slice("function renderAnalysis(box, a, at) {", "\n}");
   const money = (v) => v == null ? "" : "$" + Math.round(v).toLocaleString("en-US");
   const fn = new Function("document", "money", "when", "$", src + "\nreturn { el, renderAnalysis };");
   return { ...fn(document, money, () => "today", () => null), document };
