@@ -4992,6 +4992,25 @@ function renderAnalysis(box, a, at) {
     row("Deadline", r.deadline);
     if (r.contact) row("Contact", [r.contact.allowed, r.contact.how].filter(Boolean).join(". "));
     box.append(dl);
+    const re = r.repairs_estimate;
+    if (re && re.items && re.items.length) { // BAP's line-item repair budget (age, size, local weather): what's in the repair number
+      const det = el("details", { style: "margin:2px 0 6px" }, el("summary", { class: "sub", style: "cursor:pointer;font-weight:600",
+        text: "Repair budget by item (" + money(re.low) + " to " + money(re.high) + ")" }));
+      if (re.basis) det.append(el("div", { class: "sub", style: "margin:4px 0", text: re.basis }));
+      const ST = { due: "Due", likely: "Likely", possible: "Maybe" };
+      const t = el("table", { style: "min-width:0;margin-top:4px;font-size:13px" }, el("thead", {}, el("tr", {}, el("th", { text: "Item" }),
+        el("th", { text: "Odds" }), el("th", { class: "num", text: "Budget" }))));
+      const tb = el("tbody");
+      for (const i of re.items) tb.append(el("tr", { style: "cursor:default" },
+        el("td", {}, i.item, i.why ? el("div", { class: "sub", style: "font-size:12px", text: i.why }) : null),
+        el("td", { text: ST[i.status] || i.status }),
+        el("td", { class: "num", text: (i.low ? money(i.low) + " to " : "up to ") + money(i.high) })));
+      t.append(tb); det.append(el("div", { class: "table-wrap" }, t));
+      if (re.climate && re.climate.length) det.append(el("div", { class: "sub", style: "font-size:12px;margin-top:4px", text: "Local conditions: " + re.climate.join("; ") + "." }));
+      for (const a of re.assumptions || []) det.append(el("div", { class: "sub", style: "font-size:12px", text: a }));
+      det.append(el("div", { class: "sub", style: "font-size:12px", text: "Due counts in full, likely about half, maybe only in the high end. A budget to check, not a bid: walk it to firm it up." }));
+      box.append(det);
+    }
     const cu = r.comps_used || [];
     if (cu.length) { // the comps behind the ARV basis: sold vs listing, closest first, with what's off about each
       box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Comps used (" + cu.length + ")" }));
