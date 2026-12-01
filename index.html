@@ -4810,7 +4810,8 @@ async function loadBilling() {
     const L = b.included_left || {};
     box.append(el("p", { class: "sub", style: "margin:0 0 8px", text: "BAP's own leads are unlimited. Included and still left this month: " + Number(L.national_lead || 0).toLocaleString("en-US") +
       " on-demand nationwide leads · " + Number(L.skiptrace || 0).toLocaleString("en-US") + " skip traces" +
-      (L.ai_analysis ? " · " + L.ai_analysis + " AI deal analyses" : "") + ". After that, member prices come out of your credits. Allowances reset on the 1st." }));
+      (L.ai_analysis ? " · " + L.ai_analysis + " AI deal analyses" : "") +
+      (L.mail ? " · " + Number(L.mail).toLocaleString("en-US") + " seller mailers" : "") + ". After that, member prices come out of your credits. Allowances reset on the 1st." }));
   }
   // iPhone app: companion to the web tool, so no purchase buttons or calls to action (App Review 3.1.3(f))
   if (NATIVE) { box.append(el("p", { class: "sub", style: "margin:8px 0 0", text: "Plans and credits are managed in your BAP account on the web." }), msg); return; }
@@ -4831,7 +4832,9 @@ async function loadBilling() {
       p.ai_analysis ? p.ai_analysis + " AI deal analyses a month" : "AI deal analysis $1 each",
       "Pipeline, list imports, contracts and e-signing",
       p.seats > 1 ? p.seats + " users on one account" : "1 user"];
-    if (Number(p.mail_discount)) lines.push(Math.round(p.mail_discount * 100) + "% off postcards and letters");
+    lines.push(Number(p.mail_pieces) ? "Seller mail: " + n(p.mail_pieces) + " postcards or letters a month included, sent for you to owners in your counties"
+      : "Seller mail to owners in your counties, pay per piece");
+    if (Number(p.mail_discount)) lines.push(Math.round(p.mail_discount * 100) + "% off extra postcards and letters");
     const card = el("div", { style: "border:" + (p.key === "pro" ? "2px solid currentColor" : "1px solid var(--line)") +
         ";border-radius:var(--radius);padding:12px;background:var(--bg);display:grid;gap:6px;align-content:start" },
       el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("b", { text: p.name }),
@@ -4854,7 +4857,8 @@ async function loadBilling() {
     grid.append(card);
   }
   box.append(tog, grid);
-  if (b.plan === "team") {   // Team plan: invite up to 2 more users to this account
+  const teamPlan = plans.find((p) => p.key === b.plan && Number(p.seats) > 1);
+  if (b.member && teamPlan) {   // Team and Scale plans: invite up to 2 more users to this account
     const em = el("input", { type: "email", placeholder: "teammate@email.com", style: "flex:1;min-width:200px" });
     const inv = el("button", { type: "button", class: "primary small", text: "Invite teammate" });
     const out = el("div", { class: "sub", role: "status" });
@@ -4870,7 +4874,7 @@ async function loadBilling() {
         el("a", { href: "sms:?&body=" + encodeURIComponent(note), text: "Text it" }));
       em.value = "";
     };
-    box.append(el("h4", { style: "margin:4px 0", text: "Your team (Team plan: up to 3 users)" }),
+    box.append(el("h4", { style: "margin:4px 0", text: "Your team (" + teamPlan.name + " plan: up to " + teamPlan.seats + " users)" }),
       el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, em, inv), out);
   }
   const row = el("div", { class: "row2" });
