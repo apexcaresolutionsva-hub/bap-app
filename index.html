@@ -2783,14 +2783,15 @@ async function alertsToggle(box, uid) {
   box.append(el("div", { style: "margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, on,
     el("label", { for: "alertDaily", text: "Email me once a day when a lead in my pipeline gets a new distress signal" }), note));
 }
-// "Your counties": daily new-filing email and mail autopilot (BAP proposes houses, you approve). Any Pro member can pick any county.
+// "Your counties": daily new-filing email and mail autopilot (BAP proposes houses, you approve). Any Pro or Team member can pick any county.
 // Needs database migration 079. If it isn't there yet, the panel stays hidden.
-// Pro plan only (owner's call, Dec 1 2026). The database enforces it too (migration 088); this only shows it.
+// Pro and Team plans only, which includes BAP's employee accounts (owner's call, Dec 1 2026). The database enforces it too
+// (migration 088); this only shows it.
 async function countyAlertsAllowed() {
   const r = await sb.rpc("my_county_alerts");
   if (!r.error) return r.data === true;
   const b = await sb.rpc("my_billing");   // until migration 088 is in
-  return !b.error && !!b.data && b.data.plan === "pro";
+  return !b.error && !!b.data && ["pro", "team"].includes(b.data.plan);
 }
 const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_delinquent", "probate", "obituary_no_probate", "vacant"];
 async function countiesPanel(uid) {
@@ -2803,13 +2804,13 @@ async function countiesPanel(uid) {
   const canEdit = mem && (mem.role === "owner" || mem.role === "admin");
   const msg = el("p", { class: "sub", role: "status" });
   const say = (t, bad) => { msg.className = bad ? "msg err" : "sub"; msg.textContent = t || ""; };
-  host.append(el("h3", { style: "margin:0 0 6px" }, "Your counties ", el("span", { class: "badge", text: "Pro" })),
+  host.append(el("h3", { style: "margin:0 0 6px" }, "Your counties ", el("span", { class: "badge", text: "Pro and Team" })),
     el("p", { class: "sub", style: "margin:0 0 10px", text: allowed
-      ? "Pick the counties you buy in. BAP emails you once a day with the new filings there, sale dates first. Any Pro member can pick any county, and BAP won't mail an owner another member mailed in the last 90 days."
-      : "Part of the Pro plan: pick the counties you buy in, and BAP emails you once a day with the new filings there, sale dates first." }));
+      ? "Pick the counties you buy in. BAP emails you once a day with the new filings there, sale dates first. Any Pro or Team member can pick any county, and BAP won't mail an owner another member mailed in the last 90 days."
+      : "Part of the Pro and Team plans: pick the counties you buy in, and BAP emails you once a day with the new filings there, sale dates first." }));
   if (!allowed) {
     const lock = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px" },
-      el("b", { text: "Locked: county emails are for Pro members." }));
+      el("b", { text: "Locked: county emails are for Pro and Team members." }));
     if (!NATIVE) {   // iPhone app: no purchase calls to action (App Review 3.1.3(f))
       const up = el("button", { class: "primary small", type: "button", text: "Upgrade to Pro" });
       up.onclick = () => { const b = $("billPanel"); if (b) b.scrollIntoView({ block: "start", behavior: "smooth" }); };

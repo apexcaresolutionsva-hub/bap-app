@@ -1,6 +1,6 @@
 // Run with: node --test tests/*.test.mjs
-// "Your counties" (daily county email) is for Pro members only (owner's call, Dec 1 2026). The database enforces it
-// (bap-scraper migration 088); this checks the Account page shows it: Pro can add counties, everyone else sees a lock.
+// "Your counties" (daily county email) is for Pro and Team members only (owner's call, Dec 1 2026). The database enforces it
+// (bap-scraper migration 088); this checks the Account page shows it: Pro and Team can add counties, everyone else sees a lock.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -61,7 +61,7 @@ async function panel({ allowed, mine = [], pro088 = true, plan = "free", native 
   };
 }
 
-test("a Pro member can pick counties", async () => {
+test("a Pro or Team member can pick counties", async () => {
   const p = await panel({ allowed: true });
   assert.ok(p.hasPicker);
   assert.ok(p.buttons.includes("Add county"));
@@ -71,7 +71,7 @@ test("a Pro member can pick counties", async () => {
 test("anyone else sees the lock and an upgrade button, with no picker and no mail autopilot", async () => {
   const p = await panel({ allowed: false });
   assert.equal(p.hasPicker, false);
-  assert.match(p.text, /Locked: county emails are for Pro members/);
+  assert.match(p.text, /Locked: county emails are for Pro and Team members/);
   assert.deepEqual(p.buttons, ["Upgrade to Pro"]);
   assert.doesNotMatch(p.text, /Mail autopilot/);
 });
@@ -91,6 +91,7 @@ test("a member who dropped Pro still sees old counties and can remove them, but 
 
 test("before migration 088 is in, the page goes by the plan", async () => {
   assert.ok((await panel({ pro088: false, plan: "pro" })).hasPicker);
+  assert.ok((await panel({ pro088: false, plan: "team" })).hasPicker);
   assert.equal((await panel({ pro088: false, plan: "starter" })).hasPicker, false);
 });
 
