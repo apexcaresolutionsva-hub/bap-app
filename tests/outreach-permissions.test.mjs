@@ -1,5 +1,5 @@
 // Run with: node --test tests/*.test.mjs
-// The calling and texting permissions form (migration 088): the company picks its states, registration states need
+// The calling and texting permissions form (migration 089): the company picks its states, registration states need
 // "registered" with a number or "exempt" with a reason, and every other person accepts the terms personally.
 import { test } from "node:test";
 import assert from "node:assert/strict";

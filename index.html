@@ -3405,7 +3405,7 @@ const DIAL_TERMS = "BAP gives you tools to organize and place calls. You are res
 let bapOwnerP = null;
 /* ---------- calling and texting terms: one checkbox per company (owner or admin), logged with time, IP and browser ----------
    Needs migration 080. Until it's in, my_outreach_status errors and the old one-line terms above still apply. */
-/* ---------- 088: the company picks its states (all 51 allowed); registration states need "registered" + number or "exempt" + why;
+/* ---------- 089: the company picks its states (all 51 allowed); registration states need "registered" + number or "exempt" + why;
    calls / texts / automated texts; every person who calls or texts also accepts once, personally ---------- */
 async function outreachTermsForm(onDone, focusState) {
   const r = await sb.rpc("my_outreach_status");
