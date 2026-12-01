@@ -3632,6 +3632,9 @@ async function textingSetupForm(done) {
 
 /* ---------- offers & contracts (Tab 2) ---------- */
 const KIND = { purchase: "Purchase", assignment: "Assignment" };
+// Texas wholesaling rules (Occ. Code 1101.0045, Prop. Code 5.0205) apply only when the deal's property is in Texas.
+// The server gate in set_contract_status keys off the same thing: the property's state.
+const isTexasProperty = (p) => String((p && p.state) || "").trim().toUpperCase() === "TX";
 const STATUS = { drafted: "Drafted", sent: "Sent", viewed: "Viewed", signed: "Signed", voided: "Voided", expired: "Expired" };
 const num = (v) => { const n = Number(String(v || "").replace(/[$,\s]/g, "")); return isFinite(n) ? n : 0; };
 const otherParty = (c) => ((c.parties || []).find((x) => x.role !== "wholesaler") || {}).name || "";
@@ -3719,10 +3722,10 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   renderModelSection(leadId, dp, o);
   // contracts
   dp.append(el("h3", { text: "Contracts", style: "margin-top:16px" }));
-  const txNote = el("p", { class: "note", text: "Texas law requires a written notice to the seller and to any end buyer that you are selling only " +
-    "your interest in the purchase contract and do not hold title. BAP won't let a Texas contract be marked sent or signed until that's recorded." });
-  dp.append(txNote);
-  for (const c of data.contracts || []) dp.append(contractRow(c, leadId, propertyId, dp, pp, data.org));
+  const dealTx = isTexasProperty(window.__prop);
+  if (dealTx) dp.append(el("p", { class: "note", text: "Texas law requires a written notice to the seller and to any end buyer that you are selling only " +
+    "your interest in the purchase contract and do not hold title. BAP won't let a Texas contract be marked sent or signed until that's recorded." }));
+  for (const c of data.contracts || []) dp.append(contractRow(c, leadId, propertyId, dp, pp, data.org, dealTx));
   // new contract form: pick the scenario and the state; the state's wholesaling rule shows underneath
   const SCEN = [["wholesale_purchase", "purchase", "Wholesale purchase (assignable): you buy from the seller"],
     ["cash_purchase", "purchase", "Standard cash purchase: you close on it yourself"],
@@ -3761,6 +3764,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   };
   kind.onchange = sync; sync();
   const showRule = async () => {
+    if (!st.value) { rule.textContent = ""; return; }
     const { data } = await sb.rpc("contract_library", { p_state: st.value });
     const s0 = (data || {}).state || {};
     const msgs = { license: "Warning: " + (s0.name || st.value) + " requires a real estate license to wholesale. Talk to a local attorney before using these templates there.",
@@ -3769,12 +3773,14 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
       none_found: "No specific wholesaling statute found for " + (s0.name || st.value) + ". General real estate law still applies." };
     rule.textContent = (msgs[s0.rule] || "") + (s0.note ? " " + s0.note : "");
     rule.style.color = s0.rule === "license" ? "var(--sale)" : "";
-    txNote.classList.toggle("hidden", st.value !== "TX");
   };
   st.onchange = showRule;
   sb.rpc("list_states").then(({ data }) => {
     for (const x of data || []) st.append(el("option", { value: x.code, text: x.name }));
-    st.value = (window.__prop && window.__prop.state) || "TX"; showRule();
+    const ps = String((window.__prop && window.__prop.state) || "").trim().toUpperCase();
+    if (ps && [...st.options].some((o) => o.value === ps)) st.value = ps;
+    else { st.prepend(el("option", { value: "", text: "Pick the property's state" })); st.value = ""; }
+    showRule();
   });
   const make = el("button", { class: "primary small", type: "button", text: "Create contract record" });
   const cmsg = el("span", { class: "sub", role: "status" });
@@ -3785,6 +3791,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
     el("div", { class: "row2" }, make, cmsg));
   make.onclick = async () => {
     if (!num(price.value)) { cmsg.textContent = "Enter a price."; return; }
+    if (!st.value) { cmsg.textContent = "Pick the property's state."; return; }
     const sc = kind.value, k = SCEN.find((x) => x[0] === sc)[1];
     const role = sc === "jv" ? "partner" : (sc === "assignment" ? "end_buyer" : "seller");
     const r = await sb.rpc("create_contract", { p_lead: leadId, p_kind: k, p_price: num(price.value),
@@ -3895,21 +3902,22 @@ async function sendForEsign(c, title, plain, otherName, myName, msg) {
   msg.append(esignLinks({ status: "out", title, signers: r.data.signers.map((s) => ({ ...s, status: "pending" })) }));
 }
 
-function contractRow(c, leadId, propertyId, dp, pp, org) {
+function contractRow(c, leadId, propertyId, dp, pp, org, dealTx) {
   const v = c.values || {};
   const who = c.kind === "assignment" ? "buyer" : "seller";
   const disclosed = v["disclosed_to_" + who + "_at"];
+  const needsTxNotice = dealTx && (c.kind === "purchase" || c.kind === "assignment");   // matches the gate in set_contract_status
   const row = el("div", { class: "ctr" },
     el("div", {}, el("b", { text: (KIND[c.kind] || c.kind) + " at " + money(c.price) }), " ",
       el("span", { class: "badge" + (c.status === "signed" ? " signed" : ""), text: STATUS[c.status] || c.status }), " ",
-      el("span", { class: "badge" + (disclosed ? "" : " warn"), text: disclosed ? "Disclosed to " + who : "Disclosure to " + who + " needed" })),
+      needsTxNotice ? el("span", { class: "badge" + (disclosed ? "" : " warn"), text: disclosed ? "Disclosed to " + who : "Disclosure to " + who + " needed" }) : null),
     el("div", { class: "sub", text: [otherParty(c), c.earnest ? "Earnest " + money(c.earnest) : null, c.fee ? "Your fee " + money(c.fee) : null,
       c.closing ? "Closing " + c.closing : null].filter(Boolean).join(", ") }));
   const msg = el("span", { class: "sub", role: "status" });
   const act = el("div", { class: "row2" });
   const btn = (text, fn) => { const b = el("button", { class: "ghost small", type: "button", text }); b.onclick = fn; act.append(b); };
   const refresh = () => renderPipePanel(propertyId, pp);
-  if (!disclosed && c.status !== "voided") btn("Record disclosure to " + who, async () => {
+  if (needsTxNotice && !disclosed && c.status !== "voided") btn("Record disclosure to " + who, async () => {
     const how = prompt("How was the written notice given? e.g. Signed addendum, email with signed PDF", "Signed addendum");
     if (!how) return;
     const r = await sb.rpc("record_disclosure", { p_contract: c.id, p_to: who, p_method: how });
