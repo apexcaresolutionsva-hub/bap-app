@@ -3540,17 +3540,9 @@ function callRow(ph) {
       if (d.needs_terms && !(await sb.rpc("my_outreach_status")).data) { showTerms(() => run(via)); return; }   // before migration 080
       termsBox.textContent = ""; termsBox.append(await outreachTermsForm(() => { termsBox.textContent = ""; run(via); }, d.state)); return;
     }
-    if (d.needs_scrub) {
-      msg.className = "sub"; msg.textContent = "Checking the Do Not Call lists…";
-      const x = await sb.functions.invoke("dnc-scrub", { body: { point_id: ph.id } });
-      const y = x.data || {};
-      if (!y.ok) { msg.className = "msg err"; msg.textContent = y.reason || "Couldn't check the Do Not Call lists. Try again later."; return; }
-      if (y.callable === false) { msg.className = "msg err"; msg.textContent = "This number is on a Do Not Call list or flagged as a TCPA litigator. Use mail instead."; return; }
-      return run(via);
-    }
     if (d.ok === false) { msg.className = "msg err"; msg.textContent = d.reason || "This number can't be called right now."; return; }
     if (via === "bap") { msg.className = "msg"; msg.textContent = d.message || (d.practice ? "Practice mode: nothing was dialed." : "Calling your cell now."); return; }
-    msg.textContent = ""; sb.rpc("tap_call_log", { p_point: ph.id }).then(() => null, () => null);
+    msg.textContent = d.dnc_note || ""; sb.rpc("tap_call_log", { p_point: ph.id }).then(() => null, () => null);
     openExternal("tel:" + String(ph.value).replace(/[^\d+]/g, ""));
   };
   callBtn.onclick = () => run("tap"); bapBtn.onclick = () => run("bap");
