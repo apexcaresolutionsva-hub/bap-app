@@ -5044,7 +5044,7 @@ function claimForm(mount, p) {
 function claimsQueue(kind) {
   const box = el("div");
   sb.rpc("pending_claims").then(({ data }) => {
-    const rows = (data || []).filter((c) => c.kind === kind);
+    const rows = (Array.isArray(data) ? data : []).filter((c) => c.kind === kind);
     if (!rows.length) return;
     box.append(el("h3", { style: "margin:4px 0", text: "Listing claims waiting for you (" + rows.length + ")" }),
       el("div", { class: "sub", text: "Call the number on the listing to confirm it's really them, then approve." }));
@@ -5206,7 +5206,7 @@ async function loadLenders() {
   const { data, error } = await sb.rpc("my_deal_models", { p_limit: 200 });
   const rows = $("lRows"); rows.textContent = "";
   if (error) { rows.append(el("tr", {}, el("td", { colspan: "6", class: "sub", text: "Couldn't load deals: " + error.message }))); return; }
-  const seen = new Set(), list = (data || []).filter((m) => !seen.has(m.lead_id + m.strategy) && seen.add(m.lead_id + m.strategy));
+  const seen = new Set(), list = (Array.isArray(data) ? data : []).filter((m) => !seen.has(m.lead_id + m.strategy) && seen.add(m.lead_id + m.strategy));
   $("lCount").textContent = list.length ? list.length + (list.length === 1 ? " deal" : " deals") + " analyzed" : "Lenders and deal numbers";
   $("lEmpty").classList.toggle("hidden", list.length > 0);
   for (const m of list) {
