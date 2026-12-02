@@ -189,6 +189,20 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .saved { display: grid; gap: 8px; }
 .hint { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
 .ghost { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; cursor: pointer; }
+/* buttons show they can be pressed: they light up on hover, sink on press, and fade while they run */
+.primary, .ghost { transition: background-color .12s, border-color .12s, filter .12s, transform .05s; }
+.primary:hover { filter: brightness(1.1); }
+.ghost:hover { border-color: var(--brand); background: rgba(10, 102, 217, .08); }
+.primary:active, .ghost:active { transform: translateY(1px); }
+.primary:disabled, .ghost:disabled { opacity: .55; cursor: progress; filter: none; transform: none; }
+.ghost.aiAct { border-color: var(--brand); color: var(--brand); font-weight: 600; margin-left: 4px; }
+/* AI deal analysis: the deciding numbers as tiles, then one row per topic with its reason in grey */
+.aiTiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.aiTile { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; background: var(--panel); }
+.aiTile b { display: block; font-size: 17px; line-height: 1.3; }
+.aiTile .sub { font-size: 12px; }
+.aiRows dt { font-weight: 600; }
+.aiRows dd .sub { font-size: 12.5px; margin-top: 1px; }
 
 main.results { padding: 18px 22px; min-width: 0; }
 main.results { position: relative; padding: 0; }
@@ -200,8 +214,9 @@ main.results { position: relative; padding: 0; }
 .maptools > * { pointer-events: auto; flex: none; }
 /* a lead card on the map hides the floating controls so nothing covers it; they come back when the card closes */
 .mapwrap.card-open .map-top, .mapwrap.card-open .map-legend, .mapwrap.card-open .map-bottom, .mapwrap.card-open .map-note { display: none; }
-.mapsearch-box { position: relative; flex: 1; max-width: 420px; min-width: 0; }
-.mapsearch-box .mapsearch { width: 100%; max-width: none; box-sizing: border-box; }
+.mapsearch-box { position: relative; flex: 1; max-width: 480px; min-width: 0; margin: 0; display: flex; gap: 6px; }
+.mapsearch-box .mapsearch { flex: 1; width: auto; min-width: 0; max-width: none; box-sizing: border-box; }
+.mapsearch-box .mapsearch-go { flex: none; border-radius: 10px; box-shadow: 0 2px 8px rgba(10, 20, 35, .18); font-weight: 600; }
 /* full street-address suggestions under the map search (the browser's own list only knew cities) */
 .mapsug { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 6; background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; box-shadow: 0 6px 18px rgba(10, 20, 35, .22); overflow: hidden; max-height: 60vh; overflow-y: auto; }
@@ -278,6 +293,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.pre_foreclosure, .chip.foreclosure_sale { background: var(--sale-bg); color: var(--sale); }
 .chip.tax_delinquent { background: var(--tax-bg); color: var(--tax); }
 .chip.tax_sale { background: var(--sale-bg); color: var(--sale); }
+.chip.tax_lien { background: var(--tax-bg); color: var(--tax); }
 .countdown { font-weight: 700; color: var(--sale); white-space: nowrap; }
 .countdown.later { color: var(--ink); font-weight: 600; }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
@@ -434,6 +450,9 @@ tbody tr:last-child td { border-bottom: 0; }
     <h2>Property type</h2>
     <p class="hint">Single family, duplexes, mobile homes and more. Types come from county and state property records; homes whose type isn't known yet stay in the list unless you untick the last box.</p>
     <div class="checks" id="fPtypes"></div>
+    <h2>Bedrooms</h2>
+    <p class="hint">For sober living, co-living, group homes and house hacking. Bedroom counts come from county records, which most counties outside Texas don't publish yet. For a bedroom search anywhere in the US, use Nationwide leads on the map.</p>
+    <select id="fBeds"><option value="">Any</option><option value="2">2+ bedrooms</option><option value="3">3+ bedrooms</option><option value="4">4+ bedrooms</option><option value="5">5+ bedrooms</option><option value="6">6+ bedrooms</option></select>
     <h2>Auction date</h2>
     <select id="fSale">
       <option value="">Any time</option><option value="14">Within 14 days</option>
@@ -460,11 +479,12 @@ tbody tr:last-child td { border-bottom: 0; }
     <div class="mapwrap" id="mapWrap">
       <div id="map" role="region" aria-label="Map of leads"></div>
       <div class="map-top">
-        <div class="mapsearch-box">
-          <input type="search" id="mapQ" class="mapsearch" placeholder="Any address (driving for dollars), ZIP or owner" aria-label="Search the map"
-            autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
-          <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Address suggestions"></div>
-        </div>
+        <form class="mapsearch-box" id="mapQForm" role="search" action="#" novalidate>
+          <input type="search" id="mapQ" class="mapsearch" placeholder="City, county, ZIP, address or owner" aria-label="Search the map"
+            enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
+          <button class="primary mapsearch-go" id="mapQGo" type="submit">Search</button>
+          <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Search suggestions"></div>
+        </form>
         <div class="maptools">
         <button class="mapbtn filters-toggle" id="mapFilters" type="button">Filters</button>
         <button class="mapbtn" id="myLoc" type="button" title="Use my location" aria-label="Use my location">📍</button>
@@ -794,7 +814,7 @@ const DEMO_STEPS = [
   { view: "leads", target: "mapFilters", title: "Stack filters to find motivated sellers",
     text: "Every box you check narrows the list. Tax delinquent + absentee owner + senior shows only owners who are all three." },
   { view: "leads", target: "mapQ", title: "Driving for dollars",
-    text: "Type any street address in the U.S. BAP finds it, drops a pin and shows Zillow, Street View and whether it's already a distress lead." },
+    text: "Type a city, county or ZIP and tap Search to jump there. Type any street address in the U.S. and BAP drops a pin and shows Zillow, Street View and whether it's already a distress lead." },
   { view: "pipe", target: "vPipe", title: "Your deal pipeline",
     text: "Save leads, skip trace owners for phone numbers, run an AI deal analysis, estimate repairs and value, and track every deal from first call to closing." },
   { view: "lend", target: "vLend", title: "Lenders and loan packages",
@@ -1060,7 +1080,7 @@ document.getElementById("authTitle")?.before(BAPInstall.button());
 
 const KINDS = {
   pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale", tax_delinquent: "Tax delinquent",
-  tax_sale: "Tax sale", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
+  tax_sale: "Tax sale", tax_lien: "Tax lien", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
   other: "Unregistered rental", obituary_no_probate: "Owner deceased",
   owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
@@ -1230,7 +1250,21 @@ function buildCountyPicker() {
   };
   renderCountyChips();
 }
+// Dec 2 2026 (migration 100): a home with no foreclosure, tax or code filing isn't a distress lead, so it stays off the
+// map, the lead list, the counts and exports (owner's call). It is still scored, and tapping or searching the house
+// still shows everything BAP has on it. The address card looks the house up by number and street. Both wait until the
+// server has migration 100, then switch on.
+let HIDE_NO_FILING = false, ADDR_LOOKUP = false;
+async function loadLeadFeatures() {
+  try {
+    const { data, error } = await sb.rpc("lead_filters_supported");
+    if (!error && Array.isArray(data)) { HIDE_NO_FILING = data.includes("any_filing"); ADDR_LOOKUP = data.includes("lead_at_address"); }
+  } catch (e) { /* older server: everything behaves as before */ }
+}
+// the lead types to send: what's ticked, or with nothing ticked, every home that has a filing
+const kindsArg = (f) => f.kinds.length ? f.kinds : HIDE_NO_FILING ? ["any_filing"] : null;
 async function buildStaticFilters() {
+  await loadLeadFeatures();
   const k = $("fKinds");
   const was = checked("fKinds");
   const { data: counts, error: kErr } = await sb.rpc("lead_kind_counts");
@@ -1239,6 +1273,7 @@ async function buildStaticFilters() {
   k.textContent = "";
   const none = [];
   for (const [v, t] of Object.entries(KINDS)) {
+    if (v === "owner_signal" && HIDE_NO_FILING) continue;    // not a lead type any more: those homes are never listed as leads
     const box = el("input", { type: "checkbox", value: v, "data-f": "kind" }); box.checked = was.includes(v);
     const lab = el("label", {}, box, t, el("span", { class: "n", text: known ? (n[v] || 0).toLocaleString("en-US") : "" }));
     if (known && !n[v] && !box.checked) { lab.classList.add("zero", "nodata"); box.disabled = true; lab.title = "BAP has no " + t.toLowerCase() + " leads yet"; none.push(t); }
@@ -1257,12 +1292,14 @@ async function buildStaticFilters() {
       el("span", { class: "n" })));
 }
 // live counts: what each unchecked box would give with the other choices; zero options are dimmed
+let facetSeq = 0;   // only the newest answer may change the boxes (an older, slower one can arrive after it)
 async function updateFacets(f) {
-  const base = { p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null, p_flags: f.flags.length ? f.flags : null };
+  const seq = ++facetSeq;
+  const base = { p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null };
   const bb = (typeof leadMap !== "undefined" && leadMap && typeof mapReady !== "undefined" && mapReady) ? leadMap.getBounds() : null;
   const { data } = bb ? await sb.rpc("lead_facets_view", { ...base, p_west: bb.getWest(), p_south: bb.getSouth(), p_east: bb.getEast(), p_north: bb.getNorth() })
                       : await sb.rpc("lead_facets", base);
-  if (!data) return;
+  if (seq !== facetSeq || !data) return;
   for (const [box, counts] of [["fKinds", data.kinds || {}], ["fFlags", data.flags || {}]]) {
     $(box).querySelectorAll("label").forEach((lab) => {
       const i = lab.querySelector("input"), n = Number(counts[i.value] || 0), span = lab.querySelector(".n");
@@ -1288,14 +1325,14 @@ function ptypeSel() {   // [] = any type; otherwise the picked types plus 'unkno
 }
 function filters() {
   return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: checked("fFlags"),
-    sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(),
+    sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(), beds: $("fBeds") ? (+$("fBeds").value || 0) : 0,
     area: (typeof drawArea !== "undefined" && drawArea) ? drawArea : null };
 }
 function applyFilters(f) {
   for (const [box, vals] of [["fCounties", f.counties], ["fKinds", f.kinds], ["fFlags", f.flags]])
     $(box).querySelectorAll("input").forEach((i) => { i.checked = (vals || []).includes(i.value); });
   if (window.renderCountyChips) renderCountyChips();
-  $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet;
+  $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet; if ($("fBeds")) $("fBeds").value = f.beds ? String(f.beds) : "";
   if ($("fPtypes")) { const pts = f.ptypes || []; $("fPtypes").querySelectorAll('input[data-f="ptype"]').forEach((i) => { i.checked = pts.includes(i.value); });
     if ($("fPtypeUnknown")) $("fPtypeUnknown").checked = !pts.length || pts.includes("unknown"); }
   if (typeof drawArea !== "undefined") { drawArea = f.area || null; drawing = null; redrawArea(); setDrawUi(); } $("fScore").value = f.score || 0; $("fScoreVal").textContent = f.score || 0;
@@ -1722,18 +1759,18 @@ async function renderPublicDeal(slug) {
 }
 
 /* ---------- map-first leads (PropStream / Zillow pattern) ---------- */
-const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf",
+const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf", tax_lien: "#be185d",
   code_violation: "#2a78d6", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
-const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
+const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
 function mapArgs(f) {
   const b = leadMap.getBounds();
   return { p_west: b.getWest(), p_south: b.getSouth(), p_east: b.getEast(), p_north: b.getNorth(), p_zoom: Math.round(leadMap.getZoom()),
-    p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null, p_flags: f.flags.length ? f.flags : null,
+    p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null,
     p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null, p_q: f.q || null,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null, p_area: drawArea ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
 }
 function shortMoney(v) { if (v == null) return ""; const n = Number(v); return n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1000) + "K"; }
 function mapFeatures(data) {
@@ -1752,22 +1789,35 @@ function mapFeatures(data) {
 // what the "not covered" note's button does, in plain words: the count costs the member nothing; adding is what's paid
 const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
 let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
+// each refresh gets a number; an answer for an older view (slow when the database is busy) is dropped,
+// so it can't overwrite the count and pins of the view on screen ("594 leads in view" with no pins)
+let mapSeq = 0;
 async function refreshMap() {
   if (!mapReady) return;
+  const seq = ++mapSeq;
   const f = filters();
   let { data, error } = await sb.rpc("lead_map", mapArgs(f));
+  if (seq !== mapSeq) return;
   if (error && /timeout|canceling/i.test(error.message)) {          // busy moment (index refresh): try once more
     $("mapCount").textContent = "Loading leads…";
     await new Promise((r) => setTimeout(r, 1500));
+    if (seq !== mapSeq) return;
     ({ data, error } = await sb.rpc("lead_map", mapArgs(f)));
+    if (seq !== mapSeq) return;
   }
-  if (error) { $("mapCount").textContent = /timeout|canceling/i.test(error.message) ? "The map is busy right now. Zoom in or try again in a moment." : "Couldn't load the map: " + error.message; return; }
+  if (error) { $("mapCount").textContent = /timeout|canceling/i.test(error.message) ? "The map is slow right now. Zoom in a little, or try again in a moment." : "Couldn't load the map: " + error.message; return; }
   leadMap.getSource("leads").setData({ type: "FeatureCollection", features: mapFeatures(data) });
   const n = Number(data.total || 0), active = filtersActive(f);
   $("mapCount").textContent = n.toLocaleString("en-US") + (n === 1 ? " lead" : " leads") + " in view";
   const me = $("mapEmpty");
   if (n === 0 && !drawArea && !emptyNoteClosed && !mapCardOpen) {     // not over an address or lead card the member opened
     me.textContent = ""; me.classList.remove("more");
+    if (f.q) {                                   // a typed owner or street filter is on: say so and offer to clear it
+      me.append(el("span", { text: "No leads match \u201c" + f.q + "\u201d here. " }),
+        el("button", { class: "small", type: "button", text: "Clear search", onclick: () => { me.classList.add("hidden"); $("mapQ").value = ""; clearTextSearch(true); } }),
+        el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
+      me.classList.remove("hidden");
+    } else {
     const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
       : "BAP has no county lists for this area yet. " });
     me.append(lead,
@@ -1777,6 +1827,7 @@ async function refreshMap() {
       el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
     me.classList.remove("hidden");
     if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP has no county lists for " + nm + " yet. "; });
+    }
   } else me.classList.add("hidden");
   // the list always works: it shows the leads in the map view (plus any filters)
   $("listBtn").disabled = n === 0;
@@ -1849,7 +1900,7 @@ function initMap() {
   if (leadMap) return;
   if (typeof maplibregl === "undefined") { $("mapCount").textContent = "Map couldn't load. Showing the list instead."; openList(); updateFacets(filters()); return; }
   const leg = $("mapLegend");
-  for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "code_violation", "owner"])
+  for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "tax_lien", "code_violation", "owner"])
     leg.append(el("span", {}, el("i", { style: "background:" + KIND_COLORS[k] }), k === "owner" ? "Owner signals" : KINDS[k]));
   leg.append(el("span", { title: "Placed at its zip code or city until the exact address is matched" },
     el("i", { style: "background:#fff;box-shadow:inset 0 0 0 2px #64748b" }), "Approximate spot"));
@@ -1860,6 +1911,10 @@ function initMap() {
   leadMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   leadMap.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "bottom-right");
   leadMap.on("load", () => {
+    // lot lines: parcel outlines from free county and state maps, drawn under the pins once zoomed in to a few blocks
+    leadMap.addSource("lots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    leadMap.addLayer({ id: "lot-lines", type: "line", source: "lots", minzoom: LOT_LINES_ZOOM,
+      paint: { "line-color": "#e8590c", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.7, 19, 1.6], "line-opacity": 0.85 } });
     leadMap.addSource("leads", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     leadMap.addLayer({ id: "clusters", type: "circle", source: "leads", filter: ["==", ["get", "t"], "c"],
       paint: { "circle-color": ["get", "col"], "circle-opacity": 0.85, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
@@ -1897,8 +1952,9 @@ function initMap() {
       const it = JSON.parse(e.features[0].properties.raw);
       showMapCard(new maplibregl.Popup({ offset: 12, maxWidth: "300px" }).setLngLat(e.features[0].geometry.coordinates).setDOMContent(mapCard(it)));
     });
+    leadMap.on("moveend", () => { clearTimeout(lotTimer); lotTimer = setTimeout(loadLotLines, 250); });
     leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters()); if (listOpen) { state.page = 0; search(); } }, 300); });
-    mapReady = true; refreshMap(); updateFacets(filters());
+    mapReady = true; refreshMap(); updateFacets(filters()); loadLotLines();
     sb.rpc("map_coverage").then(({ data }) => {
       if (data && data.leads && data.approx > 0) {
         $("mapNote").textContent = Number(data.approx).toLocaleString("en-US") + " of " + Number(data.leads).toLocaleString("en-US") +
@@ -1941,7 +1997,11 @@ function openGuide() {
   $("drawer").classList.add("open"); $("drawer").setAttribute("aria-hidden", "false"); $("scrim").classList.remove("hidden");
   try { history.pushState({ bapView: setView._cur, bapGuide: 1 }, ""); } catch (e) { /* ignore */ }
 }
-/* address suggestions as you type: full street addresses near the map view, forgiving spelling */
+/* ---------- map search: one box for a city, county, ZIP, street address or owner name ----------
+   A city, county or ZIP moves the map there (forgiving spelling: "Newport new, va" finds Newport News, VA).
+   A street address opens its property card. Anything else searches owner and street names in BAP's leads.
+   The box is a form, so the phone keyboard's Go / Search key submits it (Dec 2 2026: Enter did nothing useful
+   for a city name, which used to become an owner-name filter that emptied the map). */
 let sugItems = [], sugOn = -1, sugSeq = 0, sugTimer = null;
 function sugBox() { return $("mapSug"); }
 function sugHide() { sugItems = []; sugOn = -1; sugBox().classList.add("hidden"); sugBox().textContent = ""; $("mapQ").setAttribute("aria-expanded", "false"); }
@@ -1955,13 +2015,195 @@ function sugShow(items) {
   items.forEach((it, i) => {
     const parts = it.text.replace(/, USA$/, "").split(", ");
     const b = el("button", { type: "button", role: "option" });
-    b.append(document.createTextNode(parts[0]));
-    if (parts.length > 1) b.append(el("small", { text: parts.slice(1).join(", ") }));
+    b.append(document.createTextNode(it.sub != null ? it.text : parts[0]));
+    const sub = it.sub != null ? it.sub : parts.slice(1).join(", ");
+    if (sub) b.append(el("small", { text: sub }));
     b.addEventListener("mousedown", (e) => { e.preventDefault(); sugPick(i); });
     box.append(b);
   });
   box.classList.remove("hidden"); $("mapQ").setAttribute("aria-expanded", "true");
 }
+// place names: "Newport News city" / "Harris County" / "St. Louis" all compare on their plain words
+const normPlace = (s) => String(s || "").toLowerCase().replace(/\bst\.?\s/g, "saint ").replace(/\b(county|parish|borough|city|town|village|of|the)\b/g, " ")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// "Newport new, va" -> { name: "Newport new", st: "VA" }; "Hampton va" -> Hampton + VA; "Austin, Texas" -> Austin + TX
+function splitPlaceQuery(q) {
+  const t = String(q || "").trim().replace(/,?\s*(usa|us|united states)\.?$/i, "").trim();
+  const comma = t.lastIndexOf(",");
+  if (comma > 0) {
+    const tail = t.slice(comma + 1).trim().replace(/\s+\d{5}(-\d{4})?$/, ""), st = stateCode(tail);
+    if (st) return { name: t.slice(0, comma).trim(), st };
+  }
+  const m = t.match(/^(.+?)\s+([A-Za-z]{2})$/);
+  if (m && Object.values(US_STATES).includes(m[2].toUpperCase())) return { name: m[1].replace(/,$/, "").trim(), st: m[2].toUpperCase() };
+  return { name: t, st: "" };
+}
+// how well a place's name fits what was typed: 3 same, 2 close (a word still being typed, or a typo or two), 1 loose, 0 no
+function placeFit(typed, name) {
+  const a = normPlace(typed), b = normPlace(name);
+  if (!a || !b) return 0;
+  if (a === b) return 3;
+  if (b.startsWith(a) && a.length >= 3) return a.length >= b.length * 0.6 ? 2 : 1;      // "newport new" -> "newport news"
+  if (a.length >= 4 && editDistance(a, b) <= Math.max(1, Math.floor(b.length / 5))) return 2;   // "chesapeak", "virgina beach"
+  if (a.length >= 3 && b.split(" ").some((w) => w.startsWith(a))) return 1;
+  return 0;
+}
+// markets BAP has leads for (the dropdown's list), matched with no network call
+function matchMarkets(q, max) {
+  const { name, st } = splitPlaceQuery(q), out = [];
+  for (const [key, m] of Object.entries(MARKETS)) {
+    if (key === "us" || m.alias || (st && m.st !== st)) continue;
+    const fit = Math.max(placeFit(name, m.city), placeFit(name, m.county), placeFit(name, m.name));
+    if (fit) out.push({ key, m, fit });
+  }
+  return out.sort((x, y) => y.fit - x.fit || y.m.n - x.m.n).slice(0, max || 4);
+}
+const ESRI_PLACES = encodeURIComponent("Populated Place,Subregion,Postal");
+// one Esri place (city, county, ZIP) -> where to move the map
+function esriPlace(c) {
+  const t = c.attributes || {}, e = c.extent;
+  const label = String(c.address || "").replace(/, USA$/, "");
+  return { label, lat: c.location.y, lng: c.location.x, st: t.RegionAbbr || "", type: t.Addr_type || "",
+    b: e && isFinite(e.xmin) && e.xmax > e.xmin ? [[e.xmin, e.ymin], [e.xmax, e.ymax]] : null };
+}
+async function esriPlaceByKey(text, magicKey) {
+  const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=Addr_type,RegionAbbr" +
+    "&magicKey=" + encodeURIComponent(magicKey) + "&SingleLine=" + encodeURIComponent(text))).json();
+  const c = (j.candidates || [])[0];
+  return c && c.location ? esriPlace(c) : null;
+}
+// a city, county or ZIP for what was typed. strong = sure enough to go there without first checking owner names
+async function findPlace(q) {
+  const { name, st } = splitPlaceQuery(q);
+  if (/^\d{5}$/.test(q.trim())) {                                  // a ZIP
+    try {
+      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&category=Postal&outFields=Addr_type,RegionAbbr&SingleLine=" + q.trim())).json();
+      const c = (j.candidates || [])[0];
+      if (c && c.location && c.score >= 90) return { best: esriPlace(c), strong: true };
+    } catch (e) { /* fall through */ }
+  }
+  const mk = matchMarkets(q, 1)[0];
+  if (mk && mk.fit >= 2) return { best: { label: mk.m.name, b: mk.m.b, marketKey: mk.key, st: mk.m.st }, strong: true };
+  let best = null, bestFit = 0;
+  // 1) Esri's quick list: finishes a half-typed word ("Newport new" -> Newport News)
+  try {
+    const text = st ? name + ", " + st : name;
+    const j = await (await fetch(ESRI_GC + "suggest?f=json&countryCode=USA&maxSuggestions=5&category=" + ESRI_PLACES + "&text=" + encodeURIComponent(text))).json();
+    for (const s of (j.suggestions || []).filter((x) => !x.isCollection)) {
+      const parts = s.text.replace(/, USA$/, "").split(", "), sst = parts[parts.length - 1];
+      if (st && sst !== st) continue;
+      const fit = /^\d{5}$/.test(parts[0]) ? 0 : placeFit(name, parts[0]);
+      if (fit > bestFit) { bestFit = fit; best = { text: s.text, magicKey: s.magicKey }; }
+      if (fit === 3) break;
+    }
+    if (best) best = await esriPlaceByKey(best.text, best.magicKey);
+  } catch (e) { best = null; bestFit = 0; }
+  // 2) Esri's full lookup: forgives a misspelled word ("Chesapeke")
+  if (!best) {
+    try {
+      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=3&category=" + ESRI_PLACES +
+        "&outFields=Addr_type,RegionAbbr&SingleLine=" + encodeURIComponent(st ? name + ", " + st : name))).json();
+      for (const c of j.candidates || []) {
+        const t = c.attributes || {};
+        if (!c.location || c.score < 80 || (st && t.RegionAbbr !== st)) continue;
+        best = esriPlace(c); bestFit = Math.max(1, placeFit(name, String(c.address).split(",")[0])); break;
+      }
+    } catch (e) { /* fall through */ }
+  }
+  // 3) backup map search, if Esri can't be reached
+  if (!best) {
+    try {
+      const j = await (await fetch("https://photon.komoot.io/api/?limit=3&lang=en&osm_tag=place&q=" + encodeURIComponent(st ? name + ", " + st : name))).json();
+      for (const f of j.features || []) {
+        const p = f.properties || {}, pst = stateCode(p.state);
+        if (p.countrycode && p.countrycode !== "US") continue;
+        if (st && pst !== st) continue;
+        const fit = placeFit(name, p.name);
+        if (!fit) continue;
+        const [lng, lat] = f.geometry.coordinates, e = p.extent;      // photon extent: [west, north, east, south]
+        best = { label: [p.name, pst].filter(Boolean).join(", "), lat, lng, st: pst, b: e ? [[e[0], e[3]], [e[2], e[1]]] : null };
+        bestFit = fit; break;
+      }
+    } catch (e) { /* nothing found */ }
+  }
+  // typed a state, or the name fits well: it's a place. A loose fit ("Smith" -> Smithfield) checks owner names first
+  return { best, strong: !!best && (bestFit >= 2 || (!!st && bestFit >= 1)) };
+}
+// drop the owner/street text filter (it stays on the map and in the list until cleared)
+function clearTextSearch(doRefresh) {
+  if (!$("fQ").value) return false;
+  $("fQ").value = "";
+  if (doRefresh !== false) refresh();
+  return true;
+}
+function goToPlace(p, typed) {
+  const hadText = clearTextSearch(false);
+  if (d4dPopup) d4dPopup.remove();
+  if (d4dMarker) { d4dMarker.remove(); d4dMarker = null; }
+  emptyNoteClosed = false;                                           // say so if BAP has no lists for the new area
+  $("mapQ").value = p.label || typed || "";
+  const sel = $("marketSel");
+  sel.value = p.marketKey && MARKETS[p.marketKey] ? p.marketKey : "";
+  if (p.marketKey) { try { localStorage.setItem("bapMarket", p.marketKey); } catch (e) { /* private mode */ } }
+  if (p.b) leadMap.fitBounds(p.b, { padding: 30, maxZoom: p.type === "Postal" ? 14 : 13, duration: 900 });
+  else leadMap.flyTo({ center: [p.lng, p.lat], zoom: p.type === "Postal" ? 13 : 12 });
+  if (hadText) refresh();
+  // a single word that's also a town ("Smith" -> Smithfield) may have meant an owner: one tap searches owners instead
+  const { st } = splitPlaceQuery(typed || "");
+  if (typed && !st && !p.marketKey && !/^\d{5}$/.test(typed.trim()) && !/\s/.test(typed.trim())) {
+    const note = $("mapNote"); note.textContent = "";
+    note.append(document.createTextNode("Showing " + (p.label || typed) + ". "),
+      el("button", { class: "ghost small", type: "button", text: "Search owners named “" + typed + "” instead",
+        onclick: async () => { note.classList.add("hidden"); $("mapQ").value = typed; await ownerSearch(typed, true); } }));
+    note.classList.remove("hidden"); setTimeout(() => note.classList.add("hidden"), 10000);
+  }
+}
+// owner or street name across all of BAP's mapped leads; keeps the text filter on when it finds some
+async function ownerSearch(q, sayIfNone) {
+  const prev = $("fQ").value;
+  $("fQ").value = q;
+  const f = filters();
+  $("mapCount").textContent = "Searching owner and street names…";
+  const { data, error } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
+  if (error || !data) { $("fQ").value = prev; if (sayIfNone) $("mapCount").textContent = "Couldn't search owner names just now. Try again in a moment."; return -1; }
+  const pts = [...((data.mode === "pins" ? data.items : []) || []), ...(data.groups || [])];
+  if (!pts.length) {
+    $("fQ").value = prev;
+    if (sayIfNone) $("mapCount").textContent = "No owner or street in BAP's leads matches “" + q + "”.";
+    return 0;
+  }
+  emptyNoteClosed = false;
+  if (pts.length === 1) leadMap.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 17 });
+  else { const b = new maplibregl.LngLatBounds(); for (const p of pts) b.extend([p.lng, p.lat]); leadMap.fitBounds(b, { padding: 60, maxZoom: 16 }); }
+  refresh();
+  return pts.length;
+}
+async function runMapSearch(raw) {
+  const q = String(raw || "").trim();
+  clearTimeout(sugTimer); sugHide(); sugSeq++;
+  $("mapQ").blur();                                                  // closes the phone keyboard
+  if (!q) { clearTextSearch(); return; }
+  if (!mapReady) { $("mapCount").textContent = "The map is still loading. Try again in a moment."; return; }
+  if (looksLikeAddress(q)) { clearTextSearch(); await showAddressCard(q); return; }
+  $("mapCount").textContent = "Searching…";
+  const { best, strong } = await findPlace(q);
+  if (best && strong) { goToPlace(best, q); return; }
+  const n = await ownerSearch(q, !best);
+  if (n > 0) return;
+  if (best) { goToPlace(best, q); return; }
+  if (n === 0) $("mapCount").textContent = "Couldn't find “" + q + "”. Check the spelling, or add the state, like “Newport News, VA”.";
+}
+// suggestions as you type: street addresses near the map view (house number first), or cities, counties and markets
 async function sugFetch(q) {
   const seq = ++sugSeq;
   const near = (mapReady && leadMap) ? leadMap.getCenter() : null;
@@ -1984,30 +2226,62 @@ async function sugFetch(q) {
   for (const it of [...best, ...quick]) { const k = key(it.text); if (!seen.has(k)) { seen.add(k); out.push(it); } }
   if (document.activeElement === $("mapQ")) sugShow(out.slice(0, 6));
 }
+function marketItems(q) {
+  return matchMarkets(q, 4).map(({ key, m }) => ({ text: m.name, sub: Number(m.n).toLocaleString("en-US") + " BAP leads", market: key }));
+}
+async function placeSugFetch(q) {
+  const seq = ++sugSeq;
+  const local = marketItems(q);
+  let far = [];
+  try {
+    const { name, st } = splitPlaceQuery(q);
+    const j = await (await fetch(ESRI_GC + "suggest?f=json&countryCode=USA&maxSuggestions=6&category=" + ESRI_PLACES +
+      "&text=" + encodeURIComponent(st ? name + ", " + st : q))).json();
+    far = (j.suggestions || []).filter((s) => !s.isCollection).map((s) => ({ text: s.text, magicKey: s.magicKey, place: true }));
+  } catch (e) { /* the markets still show */ }
+  if (seq !== sugSeq) return;
+  // a market BAP covers is listed once, with its lead count
+  const have = new Set(local.map((it) => normPlace(it.text.split(",")[0]) + "|" + it.text.split(", ").pop()));
+  const rest = far.filter((it) => { const p = it.text.replace(/, USA$/, "").split(", "); return !have.has(normPlace(p[0]) + "|" + p[p.length - 1]); });
+  if (document.activeElement === $("mapQ")) sugShow([...local, ...rest].slice(0, 6));
+}
 async function sugPick(i) {
   const it = sugItems[i]; if (!it) return;
   sugHide(); sugSeq++;
+  const typed = $("mapQ").value.trim();
   $("mapQ").value = it.text.replace(/, USA$/, ""); $("mapQ").blur();
-  let known = it.known || null;
+  if (!mapReady) return;
+  if (it.market && MARKETS[it.market]) { const m = MARKETS[it.market]; goToPlace({ label: m.name, b: m.b, marketKey: it.market }); return; }
+  let known = it.known || null, place = null;
   if (!known && it.magicKey) {
     try {
-      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=" + ESRI_FIELDS +
-        "&magicKey=" + encodeURIComponent(it.magicKey) + "&SingleLine=" + encodeURIComponent(it.text))).json();
-      const c = (j.candidates || [])[0];
-      if (c && c.location) known = esriAddr(c);
-    } catch (e) { /* fall back to the typed-address lookup */ }
+      if (it.place) place = await esriPlaceByKey(it.text, it.magicKey);
+      else {
+        const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=" + ESRI_FIELDS +
+          "&magicKey=" + encodeURIComponent(it.magicKey) + "&SingleLine=" + encodeURIComponent(it.text))).json();
+        const c = (j.candidates || [])[0];
+        if (c && c.location) { known = esriAddr(c); if (!known.exact) place = esriPlace(c); }
+      }
+    } catch (e) { /* fall back to a typed search */ }
   }
-  if (!mapReady) return;
-  if (known && !known.exact) {                                  // a ZIP or town: just go there
-    leadMap.flyTo({ center: [known.lng, known.lat], zoom: 13 }); return;
-  }
+  if (place) { goToPlace(place); return; }                      // a city, county or ZIP: go there
+  if (it.place) { await runMapSearch($("mapQ").value || typed); return; }
+  clearTextSearch();
   await showAddressCard($("mapQ").value.trim(), known || undefined);
 }
 $("mapQ").addEventListener("input", () => {
   clearTimeout(sugTimer);
   const q = $("mapQ").value.trim();
-  if (q.length < 3 || !/^\d/.test(q)) { sugSeq++; return sugHide(); }   // owner names and words don't get address suggestions
-  sugTimer = setTimeout(() => sugFetch(q), 220);
+  if (!q) { sugSeq++; sugHide(); clearTextSearch(); return; }      // emptied the box: the owner filter goes too
+  if (/^\d/.test(q)) {                                             // house number or ZIP
+    if (q.length < 3) { sugSeq++; return sugHide(); }
+    sugTimer = setTimeout(() => sugFetch(q), 220);
+    return;
+  }
+  if (q.length < 2) { sugSeq++; return sugHide(); }
+  const local = marketItems(q);                                    // markets BAP covers show at once
+  if (local.length && document.activeElement === $("mapQ")) sugShow(local);
+  sugTimer = setTimeout(() => placeSugFetch(q), 250);
 });
 $("mapQ").addEventListener("blur", () => setTimeout(sugHide, 150));
 $("mapQ").addEventListener("keydown", (e) => {
@@ -2016,23 +2290,11 @@ $("mapQ").addEventListener("keydown", (e) => {
   else if (e.key === "ArrowUp") { e.preventDefault(); sugMark((sugOn - 1 + sugItems.length) % sugItems.length); }
   else if (e.key === "Escape") { sugHide(); }
 });
-// the map search box drives the same text filter, then flies to what it found
-$("mapQ").addEventListener("keydown", async (e) => {
-  if (e.key !== "Enter" || !mapReady) return;
-  if (sugOn >= 0 && sugItems[sugOn]) { e.preventDefault(); await sugPick(sugOn); return; }
-  sugHide(); sugSeq++;
-  if (looksLikeAddress($("mapQ").value)) { e.preventDefault(); $("mapQ").blur(); await showAddressCard($("mapQ").value.trim()); return; }
-  $("fQ").value = $("mapQ").value.trim();
-  const f = filters();
-  const { data, error } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
-  if (error) { $("mapCount").textContent = "Couldn't search the map just now. Try again."; return; }
-  const pts = (data && data.mode === "pins" ? data.items : []) || [];
-  if (pts.length === 1) leadMap.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 17 });
-  else if (pts.length > 1) {
-    const b = new maplibregl.LngLatBounds(); for (const p of pts) b.extend([p.lng, p.lat]);
-    leadMap.fitBounds(b, { padding: 60, maxZoom: 16 });
-  } else { refreshMap(); $("mapCount").textContent = "No mapped leads match that search yet"; }
-  updateFacets(f);
+// Enter on a keyboard, Go / Search on a phone: the form submits
+$("mapQForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (sugOn >= 0 && sugItems[sugOn]) { await sugPick(sugOn); return; }
+  await runMapSearch($("mapQ").value);
 });
 $("fQ").addEventListener("input", () => { $("mapQ").value = $("fQ").value; });
 
@@ -2211,27 +2473,65 @@ function listingLine(d) {
   const parts = [d.price != null ? "asking " + money(d.price) : "", d.arv != null ? "their ARV " + money(d.arv) : ""].filter(Boolean);
   return "Wholesaler listing" + (d.company || d.source_name ? ": " + (d.company || d.source_name) : "") + (parts.length ? " · " + parts.join(" · ") : "");
 }
+// the BAP home at this address: house number and street must match. The server does it once it has lead_at_address
+// (free accounts only get addresses without the house number); before that, members match on the pins' full addresses.
+function houseKey(s) {
+  const m = String(s || "").toUpperCase().match(/^\s*(\d+[A-Z]?)\s+([^,]+)/);
+  if (!m) return null;
+  const word = m[2].replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).find((w) => w && !/^(N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST)$/.test(w));
+  return word ? { num: m[1], word } : null;
+}
+function sameHouse(want, addr) {
+  const got = houseKey(addr);
+  return !!(want && got && got.num === want.num && (" " + String(addr).toUpperCase().replace(/[^A-Z0-9 ]/g, " ") + " ").includes(" " + want.word + " "));
+}
+async function bapHomeAt(a, label) {
+  const want = houseKey(label);
+  if (!want) return { hit: null, error: null };
+  if (ADDR_LOOKUP) {
+    const { data, error } = await sb.rpc("lead_at_address", { p_lat: a.lat, p_lng: a.lng, p_address: label });
+    if (!error) return { hit: data || null, error: null };
+  }
+  const d = 0.002;
+  const { data, error } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 200 });
+  const items = (data && data.mode === "pins" ? data.items : []) || [];
+  return { hit: items.find((it) => sameHouse(want, it.a)) || null, error };
+}
+// Zillow search link for one house. Zillow reads its own slug best: "813-Hayes-St-Norfolk,-VA-23504_rb". With no city or
+// ZIP on file the county stands in, and when the map knows where the house is the search is pinned to that spot, so
+// Zillow can't jump to a same-named street in another state (Dec 2 2026: a Norfolk, VA home opened Altamont, NY).
+function zillowUrl(o) {
+  const clean = (x) => String(x || "").replace(/[#,]/g, " ").trim().replace(/\s+/g, "-");
+  const st = String(o.state || "").trim();
+  const city = o.city || String(o.county || "").replace(/\s+(city|county)$/i, "");
+  const slug = [clean(o.line), clean(city)].filter(Boolean).join("-") + (st ? ",-" + clean(st) : "") + (o.zip ? "-" + clean(o.zip) : "");
+  let url = "https://www.zillow.com/homes/" + encodeURIComponent(slug).replace(/%2C/g, ",") + "_rb/";
+  if (o.lat != null && o.lng != null) {
+    const d = 0.004;
+    url += "?searchQueryState=" + encodeURIComponent(JSON.stringify({ mapBounds: { west: o.lng - d, east: o.lng + d, south: o.lat - d, north: o.lat + d },
+      usersSearchTerm: [o.line, city, st, o.zip].filter(Boolean).join(" "), isMapVisible: true }));
+  }
+  return url;
+}
 async function showAddressCard(q, known, deal) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
   leadMap.flyTo({ center: [a.lng, a.lat], zoom: 17 });
   if (d4dMarker) d4dMarker.remove();
   d4dMarker = new maplibregl.Marker({ color: "#0a66d9" }).setLngLat([a.lng, a.lat]).addTo(leadMap);
-  // is it already a BAP lead? look in a tiny box around the point
-  const d = 0.0007;
-  const { data, error: hitErr } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 5 });
-  const hit = (data && data.mode === "pins" ? data.items : [])[0];
+  // is this house already in BAP? match its house number and street, never just the top-scoring home nearby
+  const { hit, error: hitErr } = await bapHomeAt(a, a.label || q);
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
   if (deal) box.append(el("div", { class: "note", style: "margin:6px 0", text: listingLine(deal) }));
   if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
   if (hitErr) box.append(el("div", { class: "sub", text: "Couldn't check whether this house is already in BAP just now." }));
-  if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
-    (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
+  if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: ((hit.k || []).length ? "BAP lead: " + hit.k.map((k) => KINDS[k] || k).join(", ") : "In BAP records, not a distress lead (no foreclosure, tax or code filing)") +
+    (hit.s != null ? " · BAP score " + hit.s : "") + (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
   else box.append(el("div", { class: "sub", style: "margin:6px 0", text: "Not on BAP's distress lists yet." }));
   const links = el("div", { class: "row2" },
-    el("a", { href: "https://www.zillow.com/homes/" + encodeURIComponent(a.label || q) + "_rb/", target: "_blank", rel: "noopener", text: "Zillow" }),
+    el("a", { href: zillowUrl({ line: a.label || q, lat: a.lat, lng: a.lng }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.redfin.com/search#query=" + encodeURIComponent(a.label || q), target: "_blank", rel: "noopener", text: "Redfin" }));
   box.append(links);
@@ -2261,16 +2561,50 @@ async function showAddressCard(q, known, deal) {
 
 /* ---------- market switcher: built from the data, so every county with real leads shows up on its own ---------- */
 const MARKETS = { us: { name: "Entire US", b: [[-125, 24.3], [-66.9, 49.4]] } };
+// The city list: readable names, one row per place, A to Z by state then city.
+// market_list() builds names from county records, which gives some broken ones ("Rd, NY", "Shelbyvil, IN")
+// and some doubles ("Virginia Beach" and "Virginia Beach city"). Fixed here, by the market's key.
+const MARKET_NAME_FIX = { "NY|Monroe": "Rochester", "CO|Adams": "Thornton", "GA|Rockdale": "Conyers", "MD|Prince George's": "Prince George's County",
+  "IN|Shelby": "Shelbyville", "NY|Brooklyn": "Brooklyn", "DC|District of Columbia": "Washington", "DC|Washington": "Washington",
+  "TX|Collin": "McKinney", "NE|Keya Paha": "Keya Paha County", "LA|East Baton Rouge": "Baton Rouge" };
+// list = market_list() rows { key, label, n, b }; states = US_STATES. Returns the rows to show, sorted, with merged doubles.
+function cleanMarkets(list, states) {
+  const stName = {}; for (const [nm, code] of Object.entries(states || {})) stName[code] = nm.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of");
+  const byName = new Map(), alias = {};
+  for (const m of list || []) {
+    if (!m || !m.key || !Array.isArray(m.b)) continue;
+    const [st, county] = String(m.key).split("|");
+    let name = MARKET_NAME_FIX[m.key] || String(m.label || county || "").replace(/,\s*[A-Z]{2}$/, "");
+    name = name.replace(/\s+city$/i, "").replace(/\s+/g, " ").trim();            // Virginia's independent cities
+    if (!name) continue;
+    const id = st + "|" + name.toLowerCase(), n = Number(m.n || 0);
+    const cur = byName.get(id);
+    if (!cur) { byName.set(id, { key: m.key, name, city: name.replace(/\s+(County|Parish)$/, ""), county: (county || "").replace(/\s+city$/i, ""), st, n, b: m.b.map((c) => [...c]) }); continue; }
+    // the same place twice: one row, both counts, a box around both
+    const keep = n > cur.n ? m.key : cur.key, drop = keep === m.key ? cur.key : m.key;
+    alias[drop] = keep; cur.key = keep; cur.n += n;
+    cur.b = [[Math.min(cur.b[0][0], m.b[0][0]), Math.min(cur.b[0][1], m.b[0][1])], [Math.max(cur.b[1][0], m.b[1][0]), Math.max(cur.b[1][1], m.b[1][1])]];
+  }
+  for (const [k, v] of Object.entries(alias)) { let t = v; while (alias[t]) t = alias[t]; alias[k] = t; }
+  const rows = [...byName.values()].map((r) => ({ ...r, stateName: stName[r.st] || r.st }));
+  rows.sort((a, b) => a.stateName.localeCompare(b.stateName) || a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  return { rows, alias };
+}
 async function loadMarkets() {
   const sel = $("marketSel");
   try {
     const { data } = await sb.rpc("market_list");
-    for (const m of data || []) {
-      MARKETS[m.key] = { name: m.label, b: m.b };
-      sel.append(el("option", { value: m.key, text: m.label + " (" + Number(m.n).toLocaleString("en-US") + ")" }));
+    const { rows, alias } = cleanMarkets(data, US_STATES);
+    let group = null, groupSt = null;
+    for (const r of rows) {
+      MARKETS[r.key] = { name: r.name + ", " + r.st, city: r.city, county: r.county, st: r.st, n: r.n, b: r.b };
+      if (r.st !== groupSt) { groupSt = r.st; group = el("optgroup", { label: r.stateName }); sel.append(group); }
+      group.append(el("option", { value: r.key, text: r.name + ", " + r.st + " (" + r.n.toLocaleString("en-US") + ")" }));
     }
+    for (const [k, to] of Object.entries(alias)) MARKETS[k] = { ...MARKETS[to], alias: to };   // old saved picks still work
   } catch (e) { /* the list keeps "Entire US" */ }
   let k = null; try { k = localStorage.getItem("bapMarket"); } catch (e) { /* private mode */ }
+  if (k && MARKETS[k] && MARKETS[k].alias) k = MARKETS[k].alias;
   if (k && MARKETS[k]) { sel.value = k; if (leadMap) leadMap.fitBounds(MARKETS[k].b, { padding: 20, duration: 0 }); }
 }
 $("marketSel").onchange = () => {
@@ -2305,6 +2639,31 @@ function finishDrawing() {
   const b = new maplibregl.LngLatBounds(); for (const c of drawArea.coordinates[0]) b.extend(c);
   leadMap.fitBounds(b, { padding: 60, maxZoom: 16 });
   state.page = 0; refreshMap(); updateFacets(filters()); if (listOpen) search();
+}
+// Lot lines (Dec 2 2026): when zoomed in close, ask the parcel-lines function for the parcel outlines around the view.
+// It reads the county's or state's own free parcel map (Seven Cities: Norfolk, Virginia Beach, then Virginia's statewide
+// map; also NC, OH, FL, NY, WA, CO and more). The box is snapped to a grid so panning a little reuses the last answer.
+const LOT_LINES_ZOOM = 16;
+let lotTimer = null, lotKey = "", lotAbort = null;
+function lotBox(b) {
+  const g = 0.004;   // ~400 m grid
+  const w = Math.floor(b.getWest() / g) * g, s = Math.floor(b.getSouth() / g) * g;
+  const e = Math.ceil(b.getEast() / g) * g, n = Math.ceil(b.getNorth() / g) * g;
+  return [w, s, e, n].map((x) => x.toFixed(3));
+}
+async function loadLotLines() {
+  if (!leadMap || !leadMap.getSource("lots")) return;
+  if (leadMap.getZoom() < LOT_LINES_ZOOM) return;   // the layer hides itself below this zoom; keep what's loaded
+  const box = lotBox(leadMap.getBounds()), key = box.join(",");
+  if (key === lotKey) return;
+  if (lotAbort) lotAbort.abort();
+  lotAbort = new AbortController();
+  try {
+    const [w, s, e, n] = box;
+    const r = await fetch(SUPABASE_URL + "/functions/v1/parcel-lines?w=" + w + "&s=" + s + "&e=" + e + "&n=" + n, { signal: lotAbort.signal });
+    const fc = await r.json();
+    if (fc && fc.type === "FeatureCollection") { leadMap.getSource("lots").setData(fc); lotKey = key; }
+  } catch (e) { /* no lines this time; the next move tries again */ }
 }
 function initDrawLayers() {
   leadMap.addSource("draw", { type: "geojson", data: drawSourceData() });
@@ -2356,14 +2715,14 @@ $("heatBtn").onclick = () => {
 /* ---------- search ---------- */
 let NEAREST_OK = true;   // server sorts by distance once lead_search takes p_cx/p_cy (migration 075); else falls back to score
 function rpcArgs(f, limit, offset) {
-  return { p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null,
+  return { p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f),
     p_flags: f.flags.length ? f.flags : null, p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null,
     p_q: f.q || null, p_sort: f.sort, p_limit: limit, p_offset: offset,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null,
     ...(leadMap && mapReady && listOpen && !f.counties.length ? (({ p_west, p_south, p_east, p_north }) => ({ p_west, p_south, p_east, p_north }))(mapArgs(f)) : {}),
     ...(f.sort === "nearest" && leadMap && mapReady ? { p_sort: "score", ...(NEAREST_OK ? { p_sort: "nearest", p_cx: leadMap.getCenter().lng, p_cy: leadMap.getCenter().lat } : {}) } : {}),
     p_area: (typeof drawArea !== "undefined" && drawArea) ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
 }
 async function search() {
   const f = filters();
@@ -2430,6 +2789,25 @@ function readFailed(error, what) {
   flashMsg("Couldn't load " + what + ". Check your connection and try again.");
   return true;
 }
+// lot size, shape and zoning from the county or city parcel map (properties.lot_sqft, lot_dims, zoning): same wording as the AI analysis
+function lotText(sqft) {
+  const sf = Number(sqft); if (!(sf > 0)) return null;
+  const ac = sf / 43560, acTxt = ac < 0.1 ? ac.toFixed(2) : ac < 10 ? ac.toFixed(2).replace(/0$/, "") : ac.toFixed(1);
+  const sft = Math.round(sf).toLocaleString("en-US");
+  return ac >= 1 ? acTxt + " acres (" + sft + " sq ft)" : sft + " sq ft (" + acTxt + " acre)";
+}
+function lotLine(p) { const t = lotText(p && p.lot_sqft); return t ? t + (p.lot_dims ? ", " + p.lot_dims : "") : null; }
+function lotShort(p) {   // for the key facts row: "1,395 sq ft lot", "2.4 acre lot"
+  const sf = Number(p && p.lot_sqft); if (!(sf > 0)) return null;
+  const ac = sf / 43560;
+  return ac >= 1 ? (ac < 10 ? ac.toFixed(2).replace(/0$/, "") : ac.toFixed(1)) + " acre lot" : Math.round(sf).toLocaleString("en-US") + " sq ft lot";
+}
+function zoningLine(p) { return p && p.zoning ? p.zoning + (p.zoning_desc && p.zoning_desc !== p.zoning ? " (" + p.zoning_desc + ")" : "") : null; }
+// the tax roll's land value over the lot size: a floor to compare land prices against, not a market price
+function landPerSqft(p) {
+  const sf = Number(p && p.lot_sqft), v = Number(p && p.land_value);
+  return sf > 0 && v > 0 ? { per: v / sf, text: "County land value " + money(v) + " for " + Math.round(sf).toLocaleString("en-US") + " sq ft of lot, about $" + (v / sf).toFixed(2) + " per sq ft. That's the tax roll's figure, a floor to compare land prices against, not a market price." } : null;
+}
 function fillKeyFacts(v) {   // backfill year / beds / baths / sq ft from the RentCast subject when county data lacks them
   const kf = $("keyFacts"); if (!kf || !v || !v.subject) return;
   const have = kf.textContent, s = v.subject, add = (t) => kf.append(el("span", { text: t }));
@@ -2457,6 +2835,7 @@ async function openDetail(id) {
   kfAdd(p.year_built ? "Built " + p.year_built : null);
   kfAdd(p.beds ? p.beds + " bd" : null); kfAdd(p.baths ? p.baths + " ba" : null);
   kfAdd(p.sqft ? Number(p.sqft).toLocaleString("en-US") + " sq ft" : null);
+  kfAdd(lotShort(p)); kfAdd(p.zoning ? "Zoned " + p.zoning : null);
   kfAdd(p.garage || (p.raw && p.raw.garage) ? "Garage " + (p.garage || p.raw.garage) : null);
   box.append(kf);
   const jump = el("div", { class: "jumpbar" });
@@ -2484,6 +2863,8 @@ async function openDetail(id) {
   fact("Land / building", p.land_value ? money(p.land_value) + " / " + money(p.impr_value) : null);
   fact("Year built", p.year_built); fact("Size", p.sqft ? Number(p.sqft).toLocaleString() + " sq ft" : null);
   fact("Beds / baths", p.beds ? p.beds + " / " + (p.baths ?? "?") : null);
+  fact("Lot size", lotLine(p) || "Not on file yet");
+  fact("Zoning", zoningLine(p));
   fact("Owned since", p.deed_date || p.last_sale_date);
   const tags = [p.absentee && "Absentee", p.out_of_state && "Out of state", p.corporate_owner && "Company-owned",
     p.senior_exempt && "Senior (65+)", p.homestead && "Homestead"].filter(Boolean).join(", ");
@@ -2495,7 +2876,7 @@ async function openDetail(id) {
   const enc = encodeURIComponent(full);
   const links = el("p", { class: "links" },
     el("a", { href: "https://www.google.com/maps/search/?api=1&query=" + enc, target: "_blank", rel: "noopener", text: "Google Maps" }),
-    el("a", { href: "https://www.zillow.com/homes/" + encodeURIComponent(full.replace(/,/g, "")) + "_rb/", target: "_blank", rel: "noopener", text: "Zillow" }),
+    el("a", { href: zillowUrl({ line: p.address_line, city: p.city, state: p.state, zip: p.zip, county: p.county }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/search?q=" + encodeURIComponent('"' + (p.address_line || "") + '" ' + (p.zip || "")), target: "_blank", rel: "noopener", text: "Search the web" }));
   if (p.county === "Dallas" && p.apn)
     links.append(el("a", { href: "https://www.dallascad.org/AcctDetailRes.aspx?ID=" + encodeURIComponent(p.apn), target: "_blank", rel: "noopener", text: "Dallas appraisal record" }));
@@ -2506,8 +2887,8 @@ async function openDetail(id) {
     const dl = el("dl");
     const row = (k, v) => { if (v != null && v !== "" && v !== false) dl.append(el("dt", { text: k }), el("dd", { text: String(v) })); };
     row("Status", e.status === "active" ? "Active" : "Resolved");
-    row("Auction date", e.sale_date); row("Filed / last seen", e.event_date);
-    const amountLabel = { tax_delinquent: "Total owed", tax_sale: "Minimum bid" }[e.kind] || "Original loan";
+    row(e.kind === "tax_lien" ? "Lien sale date" : "Auction date", e.sale_date); row("Filed / last seen", e.event_date);
+    const amountLabel = { tax_delinquent: "Total owed", tax_sale: "Minimum bid", tax_lien: "Lien amount" }[e.kind] || "Original loan";
     row(amountLabel, e.amount != null ? money(e.amount) : null);
     if (f.stage) row("Stage", { scheduled: "On the next auction list", future: "Judgment entered, auction not scheduled yet",
       struck_off: "Didn't sell at auction; county resale" }[f.stage] || f.stage);
@@ -2521,6 +2902,9 @@ async function openDetail(id) {
     if (f.verify) row("Note", f.verify);
     row("Source", e.source);
     const ev = el("div", { class: "event" }, el("h3", { text: KINDS[e.kind] || e.kind }), dl);
+    if (e.kind === "tax_lien") ev.append(el("p", { class: "note", text: "A tax lien sale sells the unpaid tax, not the house. "
+      + "The buyer is repaid with the interest or penalty the state sets when the owner pays, and can move to take the home only if it's never paid. "
+      + "Check the county's rules before you bid." }));
     if (e.doc_url) ev.append(el("p", { class: "note" }, el("a", { href: e.doc_url, target: "_blank", rel: "noopener", text: "Open the county notice" }),
       " (links can expire; search the case number on the county site if it does)"));
     box.append(ev);
@@ -2539,6 +2923,9 @@ $("fClear").onclick = () => { applyFilters({}); refresh(); };
 /* ---------- pipeline ---------- */
 const STAGES = { new: "New", researching: "Researching", contacted: "Contacted", negotiating: "Negotiating",
   under_contract: "Under contract", marketing: "Marketing to buyers", assigned: "Assigned", closed: "Closed", dead: "Dead" };
+const PASS_REASONS = { not_motivated: "Owner not motivated", price_too_high: "Price too high", no_equity: "Not enough equity",
+  bad_condition: "Condition too rough", no_contact: "Couldn't reach the owner", already_sold: "Already sold or listed",
+  wrong_info: "Wrong info on the lead", not_a_fit: "Not a fit for me", other: "Other" };
 const ACTIVE = ["new", "researching", "contacted", "negotiating", "under_contract", "marketing", "assigned"];
 let pStage = "active";
 function setView(v, fromHistory) {
@@ -2785,7 +3172,7 @@ async function alertsToggle(box, uid) {
 }
 // "Your counties": daily new-filing email and mail autopilot (BAP proposes houses, you approve). Counties are open to every member.
 // Needs database migration 079. If it isn't there yet, the panel stays hidden.
-const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_delinquent", "probate", "obituary_no_probate", "vacant"];
+const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_lien", "tax_delinquent", "probate", "obituary_no_probate", "vacant"];
 async function countiesPanel(uid) {
   const host = $("acctCounties"); if (!host) return;
   const { data: rows, error } = await sb.rpc("my_county_preview");
@@ -3096,6 +3483,9 @@ function openNational() {
     ...[["sfr", "Single family"], ["mf_small", "Duplex to fourplex (2-4 units)"], ["apartments", "Apartments (5+ units)"], ["condo", "Condo or townhome"],
         ["mobile", "Mobile or manufactured"], ["land", "Land or vacant lot"]].map(([v, t]) => el("option", { value: v, text: t })));
   { const fp = (filters().ptypes || []).filter((x) => x !== "unknown"); if (fp.length === 1 && [...ptype.options].some((o) => o.value === fp[0])) ptype.value = fp[0]; }
+  const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
+    ...[2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n + "+ bedrooms" })));
+  beds.value = String(filters().beds || 0);
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " properties" })));
   max.value = "50";
   const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
@@ -3105,15 +3495,15 @@ function openNational() {
   card.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Nationwide leads" }), close),
     el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. " +
       (where ? "Searching " + where.label + ". Zoom to a city or county, or type a 5-digit ZIP in the map search first." : "Open the map first.") }),
-    el("label", {}, "Lead type", type), el("label", { style: "margin-top:8px" }, "Property type", ptype), el("label", { style: "margin-top:8px" }, "How many to add", max),
+    el("label", {}, "Lead type", type), el("label", { style: "margin-top:8px" }, "Property type", ptype), el("label", { style: "margin-top:8px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "How many to add", max),
     el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, pull), msg, out);
   wrap.append(card); document.body.append(wrap);
   let last = null;
-  type.onchange = ptype.onchange = () => { pull.classList.add("hidden"); msg.textContent = ""; };
+  type.onchange = ptype.onchange = beds.onchange = () => { pull.classList.add("hidden"); msg.textContent = ""; };
   check.onclick = async () => {
     if (!where) { msg.textContent = "Open the map first."; return; }
     check.disabled = true; msg.textContent = "Checking…"; out.textContent = "";
-    const r = await natCall({ mode: "count", type: type.value, area: where.area, ptype: ptype.value });
+    const r = await natCall({ mode: "count", type: type.value, area: where.area, ptype: ptype.value, beds_min: +beds.value || 0 });
     check.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: no real search was run."; return; }
@@ -3129,7 +3519,7 @@ function openNational() {
   max.onchange = () => { if (last) check.onclick(); };
   pull.onclick = async () => {
     pull.disabled = true; msg.textContent = "Adding properties…";
-    const r = await natCall({ mode: "pull", type: type.value, area: where.area, max: Number(max.value), ptype: ptype.value });
+    const r = await natCall({ mode: "pull", type: type.value, area: where.area, max: Number(max.value), ptype: ptype.value, beds_min: +beds.value || 0 });
     pull.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: nothing was added or charged."; return; }
@@ -3168,6 +3558,44 @@ function openNational() {
   };
 }
 $("natBtn").onclick = openNational;
+/* ---------- niche presets: app.buybap.com/?niche=sober-living (from buybap.com/for/... pages, creators and social posts) ---------- */
+const NICHES = {
+  "sober-living": { label: "Sober living homes", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Before you buy, check the city's zoning and your state's recovery-residence certification rules. People in recovery are protected by fair housing law, so talk to a local attorney about the setup." },
+  "co-living": { label: "Co-living and rent-by-the-room", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Check local occupancy limits and rental registration rules before you buy." },
+  "group-homes": { label: "Group homes and assisted living", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Care homes need a state license; check your state's licensing agency and local zoning first." },
+  "airbnb": { label: "Short-term rentals (Airbnb, Vrbo)", beds: 2, ptypes: ["sfr", "condo", "unknown"], tip: "2+ bedroom homes and condos. Many cities limit or ban short-term rentals: check the city's rules and permits before you buy." },
+  "section-8": { label: "Section 8 rentals", beds: 3, ptypes: ["sfr", "mf_small", "unknown"], sweet: true, tip: "3+ bedrooms, $100K to $200K county value. Your local housing authority sets rent limits and inspects the home." },
+  "house-hacking": { label: "House hacking", ptypes: ["mf_small"], tip: "Duplexes to fourplexes: live in one unit and rent the others. Owner-occupied loans (FHA, VA) can cover 2-4 units." },
+  "brrrr": { label: "BRRRR and flips", sweet: true, ptypes: ["sfr", "unknown"], tip: "Single-family homes at $100K to $200K county value. Run the numbers with Work this lead before you offer." },
+  "land": { label: "Land", ptypes: ["land"], tip: "Vacant lots and acreage. Check zoning, road access, utilities and any back taxes before you buy." },
+  "mobile-homes": { label: "Mobile homes", ptypes: ["mobile"], tip: "Check whether the home sits on land the owner owns or on a rented lot." },
+};
+const NICHE_KEY = (() => { try { const n = (new URLSearchParams(location.search).get("niche") || "").toLowerCase(); if (NICHES[n]) { localStorage.setItem("bapNiche", n); return n; } } catch (e) { /* private mode */ } return ""; })();
+try {   // a niche link without utm tags still counts as that niche in signup sources
+  if (NICHE_KEY && !localStorage.getItem("bapAttr"))
+    localStorage.setItem("bapAttr", JSON.stringify({ utm_campaign: "niche_" + NICHE_KEY, ref: document.referrer ? document.referrer.slice(0, 120) : "", at: new Date().toISOString(), landing: ("/?niche=" + NICHE_KEY).slice(0, 80) }));
+  else if (NICHE_KEY && !localStorage.getItem("bapAttrSent")) { const a = JSON.parse(localStorage.getItem("bapAttr")); if (!a.niche) { a.niche = NICHE_KEY; localStorage.setItem("bapAttr", JSON.stringify(a)); } }
+} catch (e) { /* private mode */ }
+function nicheGuide(key) {
+  const n = NICHES[key]; if (!n) return;
+  applyFilters({ ...filters(), ptypes: n.ptypes || [], beds: n.beds || 0, sweet: !!n.sweet });
+  state.page = 0; refreshMap(); updateFacets(filters()); if (listOpen) search();
+  const old = $("nicheGuide"); if (old) old.remove();
+  const nat = el("button", { type: "button", class: "small primary", text: "Search any US city" + (n.beds ? " with " + n.beds + "+ bedrooms" : "") });
+  nat.onclick = () => openNational();
+  const x = el("button", { type: "button", class: "ghost small", text: "Close", "aria-label": "Close guide" });
+  const box = el("div", { id: "nicheGuide", class: "panel", role: "note", style: "position:absolute;left:10px;right:10px;bottom:10px;z-index:6;margin:0;max-width:520px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.18)" },
+    el("div", { class: "row2", style: "justify-content:space-between;align-items:center;gap:8px" }, el("b", { text: n.label + ": filters set" }), x),
+    el("p", { class: "sub", style: "margin:4px 0 8px", text: n.tip }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "Move the map to your market. BAP's free county leads cover 45 states; Nationwide leads searches court, recorder and assessor records for any US county." }),
+    el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, nat));
+  x.onclick = () => { box.remove(); try { localStorage.removeItem("bapNiche"); } catch (e) { /* private mode */ } };
+  const host = $("mapWrap"); if (host) { if (getComputedStyle(host).position === "static") host.style.position = "relative"; host.append(box); }
+}
+if (NICHE_KEY) (function waitMap(tries) {
+  if (typeof mapReady !== "undefined" && mapReady && $("fPtypes") && $("fPtypes").childElementCount) { nicheGuide(NICHE_KEY); return; }
+  if (tries < 120) setTimeout(() => waitMap(tries + 1), 500);
+})(0);
 /* phone: secondary tabs live under More */
 (function moreMenu() {
   const more = $("vMore");
@@ -3325,10 +3753,15 @@ async function renderPipePanel(propertyId, pp) {
   for (const [v, t] of Object.entries(STAGES)) { const o = el("option", { value: v, text: t }); if (v === L.stage) o.selected = true; stage.append(o); }
   const next = el("input", { type: "datetime-local", id: "ppNext", value: localInput(L.next_action_at) });
   const note = el("textarea", { id: "ppNote", placeholder: "What happened? e.g. Left voicemail, owner wants $180k" });
+  // why a lead was passed on: BAP's score learns from these (migration 089)
+  const why = el("select", { id: "ppWhy" }, el("option", { value: "", text: "Pick a reason (helps BAP's score learn)" }),
+    ...Object.entries(PASS_REASONS).map(([v, t]) => el("option", { value: v, text: t })));
+  const whyRow = el("label", { class: stage.value === "dead" ? "" : "hidden" }, "Why passed?", why);
+  stage.addEventListener("change", () => whyRow.classList.toggle("hidden", stage.value !== "dead"));
   const save = el("button", { class: "primary", type: "button", text: "Save" });
   const msg = el("span", { class: "sub", role: "status" });
   pp.append(el("div", { class: "row2" }, el("label", {}, "Stage", stage), el("label", {}, "Next follow-up", next)),
-    el("label", {}, "Note", note), el("div", { class: "row2", style: "margin-top:10px" }, save, msg));
+    whyRow, el("label", {}, "Note", note), el("div", { class: "row2", style: "margin-top:10px" }, save, msg));
   save.onclick = async () => {
     save.disabled = true; msg.textContent = "Saving…";
     const args = { p_lead: L.id, p_stage: stage.value !== L.stage ? stage.value : null, p_note: note.value,
@@ -3336,6 +3769,10 @@ async function renderPipePanel(propertyId, pp) {
     const r = await sb.rpc("update_lead", args);
     save.disabled = false;
     if (r.error) { msg.textContent = "Couldn't save: " + r.error.message; return; }
+    if (stage.value === "dead" && why.value) {
+      const w = await sb.from("leads").update({ outcome_reason: why.value }).eq("id", L.id);
+      if (w.error) { msg.textContent = "Saved, but the reason didn't save: " + w.error.message; return; }
+    }
     renderPipePanel(propertyId, pp);
     if (!$("pipe").classList.contains("hidden")) loadPipeline();
   };
@@ -3536,17 +3973,9 @@ function callRow(ph) {
       if (d.needs_terms && !(await sb.rpc("my_outreach_status")).data) { showTerms(() => run(via)); return; }   // before migration 080
       termsBox.textContent = ""; termsBox.append(await outreachTermsForm(() => { termsBox.textContent = ""; run(via); }, d.state)); return;
     }
-    if (d.needs_scrub) {
-      msg.className = "sub"; msg.textContent = "Checking the Do Not Call lists…";
-      const x = await sb.functions.invoke("dnc-scrub", { body: { point_id: ph.id } });
-      const y = x.data || {};
-      if (!y.ok) { msg.className = "msg err"; msg.textContent = y.reason || "Couldn't check the Do Not Call lists. Try again later."; return; }
-      if (y.callable === false) { msg.className = "msg err"; msg.textContent = "This number is on a Do Not Call list or flagged as a TCPA litigator. Use mail instead."; return; }
-      return run(via);
-    }
     if (d.ok === false) { msg.className = "msg err"; msg.textContent = d.reason || "This number can't be called right now."; return; }
     if (via === "bap") { msg.className = "msg"; msg.textContent = d.message || (d.practice ? "Practice mode: nothing was dialed." : "Calling your cell now."); return; }
-    msg.textContent = ""; sb.rpc("tap_call_log", { p_point: ph.id }).then(() => null, () => null);
+    msg.textContent = d.dnc_note || ""; sb.rpc("tap_call_log", { p_point: ph.id }).then(() => null, () => null);
     openExternal("tel:" + String(ph.value).replace(/[^\d+]/g, ""));
   };
   callBtn.onclick = () => run("tap"); bapBtn.onclick = () => run("bap");
@@ -4017,6 +4446,8 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   renderAiSection(leadId, dp, propertyId, pp);
   // value & rent (RentCast) — as-is value with comps; you judge the ARV
   dp.append(el("h3", { text: "Value & rent" }));
+  const lp = landPerSqft(window.__prop);   // shown for every lead with a lot size; for land it's the main number
+  if (lp) dp.append(el("p", { class: "sub", style: "margin:2px 0 6px", text: lp.text }));
   const vbox = el("div");
   const vmsg = el("span", { class: "sub", role: "status" });
   const showVal = (v) => {
@@ -4802,7 +5233,8 @@ async function loadBilling() {
     const L = b.included_left || {};
     box.append(el("p", { class: "sub", style: "margin:0 0 8px", text: "BAP's own leads are unlimited. Included and still left this month: " + Number(L.national_lead || 0).toLocaleString("en-US") +
       " on-demand nationwide leads · " + Number(L.skiptrace || 0).toLocaleString("en-US") + " skip traces" +
-      (L.ai_analysis ? " · " + L.ai_analysis + " AI deal analyses" : "") + ". After that, member prices come out of your credits. Allowances reset on the 1st." }));
+      (L.ai_analysis ? " · " + L.ai_analysis + " AI deal analyses" : "") +
+      (L.mail ? " · " + Number(L.mail).toLocaleString("en-US") + " seller mailers" : "") + ". After that, member prices come out of your credits. Allowances reset on the 1st." }));
   }
   // iPhone app: companion to the web tool, so no purchase buttons or calls to action (App Review 3.1.3(f))
   if (NATIVE) { box.append(el("p", { class: "sub", style: "margin:8px 0 0", text: "Plans and credits are managed in your BAP account on the web." }), msg); return; }
@@ -4823,7 +5255,9 @@ async function loadBilling() {
       p.ai_analysis ? p.ai_analysis + " AI deal analyses a month" : "AI deal analysis $1 each",
       "Pipeline, list imports, contracts and e-signing",
       p.seats > 1 ? p.seats + " users on one account" : "1 user"];
-    if (Number(p.mail_discount)) lines.push(Math.round(p.mail_discount * 100) + "% off postcards and letters");
+    lines.push(Number(p.mail_pieces) ? "Seller mail: " + n(p.mail_pieces) + " postcards or letters a month included, sent for you to owners in your counties"
+      : "Seller mail to owners in your counties, pay per piece");
+    if (Number(p.mail_discount)) lines.push(Math.round(p.mail_discount * 100) + "% off extra postcards and letters");
     const card = el("div", { style: "border:" + (p.key === "pro" ? "2px solid currentColor" : "1px solid var(--line)") +
         ";border-radius:var(--radius);padding:12px;background:var(--bg);display:grid;gap:6px;align-content:start" },
       el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("b", { text: p.name }),
@@ -4846,7 +5280,8 @@ async function loadBilling() {
     grid.append(card);
   }
   box.append(tog, grid);
-  if (b.plan === "team") {   // Team plan: invite up to 2 more users to this account
+  const teamPlan = plans.find((p) => p.key === b.plan && Number(p.seats) > 1);
+  if (b.member && teamPlan) {   // Team and Scale plans: invite up to 2 more users to this account
     const em = el("input", { type: "email", placeholder: "teammate@email.com", style: "flex:1;min-width:200px" });
     const inv = el("button", { type: "button", class: "primary small", text: "Invite teammate" });
     const out = el("div", { class: "sub", role: "status" });
@@ -4862,7 +5297,7 @@ async function loadBilling() {
         el("a", { href: "sms:?&body=" + encodeURIComponent(note), text: "Text it" }));
       em.value = "";
     };
-    box.append(el("h4", { style: "margin:4px 0", text: "Your team (Team plan: up to 3 users)" }),
+    box.append(el("h4", { style: "margin:4px 0", text: "Your team (" + teamPlan.name + " plan: up to " + teamPlan.seats + " users)" }),
       el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, em, inv), out);
   }
   const row = el("div", { class: "row2" });
@@ -4937,7 +5372,7 @@ function wholesaleRows(w) {
   }
   return rows;
 }
-// Photo condition grade (ai-analysis v27): the rating, what was seen with its confidence, decline vs older photos, the
+// Photo condition grade (ai-analysis v32): the rating, what was seen with its confidence, decline vs older photos, the
 // graded photos with their credits, and a Google Street View link to look for yourself.
 const COND_ISSUE = { roof_tarp: "Tarp on roof", roof_damage: "Roof damage", boarded_windows: "Boarded windows", broken_windows: "Broken windows",
   overgrowth: "Overgrowth", damaged_siding: "Damaged siding", debris: "Debris", green_pool: "Green or empty pool", fire_damage: "Fire damage",
@@ -4980,7 +5415,17 @@ function conditionBlock(c) {
   return wrap;
 }
 
-function renderAnalysis(box, a, at) {
+// equity next to the ARV: the mortgage record from a Work this lead order, or the free county estimate, labelled
+function equityLine(e) {
+  if (!e) return "";
+  if (e.pct == null) return e.source || "";
+  const parts = [(e.estimate ? "About " : "") + e.pct + "% equity"];
+  if (e.equity != null) parts[0] += " (" + money(e.equity) + ")";
+  if (e.free_clear) parts.push("no open mortgage");
+  else if (e.loan_balance != null) parts.push((e.estimate ? "loan about " : "loan balance ") + money(e.loan_balance));
+  return parts.join(", ") + ". " + (e.source || "") + (e.checked ? " (" + e.checked + ")" : "");
+}
+function renderAnalysis(box, a, at, act) {
   box.textContent = "";
   if (!a) return;
   const r = a;
@@ -4997,21 +5442,66 @@ function renderAnalysis(box, a, at) {
       el("span", { class: "sub", text: au.sale_date + (au.kind === "foreclosure" ? ". The owner can reinstate or sell before the sale. " : ". The owner still holds title until the sale. ") + (au.redemption || "") })));
     else if (au && au.status === "struck_off_to_county") box.append(el("p", { class: "sub", text: "Struck off to the county: bought through the county resale, not from the owner." }));
     if (r.why && r.why.length) { const ul = el("ul", { style: "margin:6px 0 6px 18px;padding:0;font-size:14px" }); for (const w of r.why) ul.append(el("li", { text: w })); box.append(ul); }
-    const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
-    const row = (k, v) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0", text: v })); };
+    // the numbers that decide it, big and first; the reasons sit in grey under each row below
+    const L = r.land || null;                       // a lot: land value and BAP's land offer, never a house ARV
+    const tiles = el("div", { class: "aiTiles" });
+    const tile = (label, value, sub) => { if (value) tiles.append(el("div", { class: "aiTile" }, el("div", { class: "sub", text: label }), el("b", { text: value }), sub ? el("div", { class: "sub", text: sub }) : null)); };
+    if (L) tile("Land value", L.mid == null ? "Unknown" : L.low != null && L.low !== L.high ? money(L.low) + " to " + money(L.high) : money(L.mid), L.per_sqft ? "$" + Number(L.per_sqft).toFixed(2) + " per sq ft" : "");
+    else if (r.arv) tile(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv), r.arv_supported ? "from comps" : "no comps yet");
+    const maxO = r.offer && r.offer.max != null ? r.offer.max : L && L.offer ? L.offer.max_offer : null;
+    if (maxO != null) tile("Max offer", money(maxO), r.offer && r.offer.open != null ? "open at " + money(r.offer.open) : "");
+    const td = r.taxes_detail || null;
+    if (r.taxes_owed) tile("Back taxes", money(r.taxes_owed), td && td.tax_only ? "payoff; tax alone " + money(td.tax_only) : r.years_delinquent ? r.years_delinquent + " years behind" : "");
+    if (L) tile("Repairs", "None", "land, no building");
+    else if (r.repairs && (r.repairs.low != null || r.repairs.high != null)) tile("Repairs", rng(r.repairs), "");
+    if (tiles.children.length) box.append(tiles);
+    const dl = el("dl", { class: "event aiRows", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 12px;border:0;padding:6px 0" });
+    // row(label, main, detail): the main answer in plain text, the reason under it in grey; main may be a node (a button)
+    const row = (k, v, detail) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0" }, v, detail ? el("div", { class: "sub", text: detail }) : null)); };
+    const btn = (text, fn, primary) => { const b = el("button", { class: (primary ? "primary" : "ghost") + " small aiAct", type: "button", text });
+      b.onclick = async () => { if (b.disabled) return; b.disabled = true; try { await fn(b); } finally { b.disabled = false; } }; return b; };
     for (const [k, v] of wholesaleRows(r.wholesale)) row(k, v);
-    if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
-    if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
-    row("Value source", r.value_source);
-    if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
-    if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
+    if (r.lot) row("Lot", (r.lot.text || "Size unknown") + (r.lot.shape ? ", " + r.lot.shape : "") + (r.lot.zoning ? ". Zoned " + r.lot.zoning + (r.lot.zoning_desc && r.lot.zoning_desc !== r.lot.zoning ? " (" + r.lot.zoning_desc + ")" : "") : ""),
+      L && L.buildable ? "Buildable: " + L.buildable : "");
+    if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""), td && td.note ? td.note : "");
+    if (L) row("Land value", L.mid == null ? "Unknown" : L.low != null && L.low !== L.high ? money(L.low) + " to " + money(L.high) : money(L.mid), L.basis);
+    else {
+      if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv), r.arv.basis || "");
+      row("Value source", r.value_source);
+      if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
+      if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
+    }
+    const eq = r.equity;
+    if (eq && eq.pct == null && act && act.work && /^Not looked up/.test(eq.source || ""))
+      row("Equity", el("span", {}, "Not looked up yet ", btn("Check the mortgage", () => act.work())), "Runs Work this lead: the mortgage record, owner phones and a fresh analysis. It shows the cost before anything runs.");
+    else if (eq) row("Equity", equityLine(eq));
     if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
-    if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
-    if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
-    if (r.exit && r.exit.best) row("Best exit", r.exit.best + (r.exit.why ? ". " + r.exit.why : "") + (r.exit.backup ? " Backup: " + r.exit.backup : ""));
+    if (!L && r.repairs) row("Repairs", rng(r.repairs), r.repairs.basis || "");
+    if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : ""), r.offer.basis || "");
+    if (r.fee && r.fee.fee) row("Assignment fee", money(r.fee.fee), r.fee.source);
+    if (r.exit && r.exit.best) row("Best exit", r.exit.best, [r.exit.why, r.exit.backup ? "Backup: " + r.exit.backup : ""].filter(Boolean).join(" "));
     row("Deadline", r.deadline);
-    if (r.contact) row("Contact", [r.contact.allowed, r.contact.how].filter(Boolean).join(". "));
+    if (r.contact) row("Contact", r.contact.allowed || r.contact.how, r.contact.allowed ? r.contact.how : "");
     box.append(dl);
+    const re = r.repairs_estimate;
+    if (re && re.items && re.items.length) { // BAP's line-item repair budget (age, size, local weather): what's in the repair number
+      const det = el("details", { style: "margin:2px 0 6px" }, el("summary", { class: "sub", style: "cursor:pointer;font-weight:600",
+        text: "Repair budget by item (" + money(re.low) + " to " + money(re.high) + ")" }));
+      if (re.basis) det.append(el("div", { class: "sub", style: "margin:4px 0", text: re.basis }));
+      const ST = { due: "Due", likely: "Likely", possible: "Maybe" };
+      const t = el("table", { style: "min-width:0;margin-top:4px;font-size:13px" }, el("thead", {}, el("tr", {}, el("th", { text: "Item" }),
+        el("th", { text: "Odds" }), el("th", { class: "num", text: "Budget" }))));
+      const tb = el("tbody");
+      for (const i of re.items) tb.append(el("tr", { style: "cursor:default" },
+        el("td", {}, i.item, i.why ? el("div", { class: "sub", style: "font-size:12px", text: i.why }) : null),
+        el("td", { text: ST[i.status] || i.status }),
+        el("td", { class: "num", text: (i.low ? money(i.low) + " to " : "up to ") + money(i.high) })));
+      t.append(tb); det.append(el("div", { class: "table-wrap" }, t));
+      if (re.climate && re.climate.length) det.append(el("div", { class: "sub", style: "font-size:12px;margin-top:4px", text: "Local conditions: " + re.climate.join("; ") + "." }));
+      for (const a of re.assumptions || []) det.append(el("div", { class: "sub", style: "font-size:12px", text: a }));
+      det.append(el("div", { class: "sub", style: "font-size:12px", text: "Due counts in full, likely about half, maybe only in the high end. A budget to check, not a bid: walk it to firm it up." }));
+      box.append(det);
+    }
     if (r.condition) box.append(conditionBlock(r.condition));
     const cu = r.comps_used || [];
     if (cu.length) { // the comps behind the ARV basis: sold vs listing, closest first, with what's off about each
@@ -5053,7 +5543,13 @@ function renderAnalysis(box, a, at) {
     use.onclick = () => { const mid = (o) => o.low != null && o.high != null ? Math.round((Number(o.low) + Number(o.high)) / 2) : (o.high ?? o.low);
       if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) $("oRep").value = mid(r.repairs); $("oRep").dataset.touched = r.repairs ? "1" : ""; $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").dispatchEvent(new Event("change", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
     box.append(use);
-  } else if (r.v === 2) box.append(el("p", { class: "sub", text: "Pull value & rent (comps) before using these numbers in an offer." }));
+  } else if (r.v === 2 && !r.land) {
+    if (act && act.value) {
+      const vb = el("button", { class: "ghost small aiAct", type: "button", text: "Get value & comps" });
+      vb.onclick = async () => { if (vb.disabled) return; vb.disabled = true; try { await act.value(vb); } finally { vb.disabled = false; } };
+      box.append(el("div", { class: "row2", style: "flex-wrap:wrap;margin:6px 0" }, vb, el("span", { class: "sub", text: "Comps come first, then these numbers can go into your offer." })));
+    } else box.append(el("p", { class: "sub", text: "Pull value & rent (comps) before using these numbers in an offer." }));
+  }
   box.append(el("p", { class: "note", text: "AI analysis is decision support from the data BAP has, not legal or financial advice. Verify before you offer." }));
 }
 let aiFlash = "";
@@ -5079,6 +5575,8 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
     "Both also grade the house's outside from aerial and street photos, included in the price. " +
     "Work this lead does every step in one tap: value and comps, owner phones, then the AI summary. Skip trace and Get value & rent also have their own buttons." }),
     el("div", { class: "row2" }, run, all, msg), box);
+  // the analysis's own action buttons: "Check the mortgage" runs Work this lead; "Get value & comps" pulls comps
+  const act = { work: () => go("all"), value: propertyId ? (b) => getValue(b) : null };
   // the buttons work the moment they're drawn; what they need loads in the background
   const ctxP = Promise.all([servicePrices(),
     propertyId ? sb.rpc("property_valuation", { p_property: propertyId }) : Promise.resolve({ data: null }),
@@ -5087,7 +5585,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
     .then(([svc, avmR, pipeR, lastR]) => {
       const prices = {}; for (const [k, v] of Object.entries(svc || {})) prices[k] = v && v.my_price;
       const avm = avmR && avmR.data, last = lastR && lastR.data;
-      if (last && last.length) { renderAnalysis(box, last[0].result, last[0].created_at); run.textContent = "Run AI analysis again"; }
+      if (last && last.length) { renderAnalysis(box, last[0].result, last[0].created_at, act); run.textContent = "Run AI analysis again"; }
       return { propertyId, prices, traced: !!(pipeR && pipeR.data && pipeR.data.traced_at),
         wholesale: !!wholesaleOf(pipeR && pipeR.data && pipeR.data.lead),
         freshValue: !!(avm && avm.at && (Date.now() - Date.parse(avm.at)) < 30 * 864e5) };
@@ -5125,11 +5623,22 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
         msg.textContent = [r ? await errOf(r) : "The analysis didn't run."].concat(notes).join(" \u00b7 "); return; }
       aiFlash = ["Done." + (r.data.price != null ? " AI charged $" + Number(r.data.price).toFixed(2) + "." : "")].concat(notes).join(" ");
       if (propertyId && pp) { renderPipePanel(propertyId, pp); renderDealPanel(leadId, propertyId, dp, pp); }
-      else { msg.textContent = aiFlash; aiFlash = ""; renderAnalysis(box, r.data.result, r.data.at); }
+      else { msg.textContent = aiFlash; aiFlash = ""; renderAnalysis(box, r.data.result, r.data.at, act); }
     } catch (e) {
       msg.className = "msg err"; msg.style.marginTop = "0";
       msg.textContent = "Couldn't reach BAP to run the analysis. Check your connection and try again.";
     } finally { run.disabled = all.disabled = false; }
+  };
+  const getValue = async (b) => {
+    const ctx = await ctxP;
+    const p = ctx.prices && Number(ctx.prices.valuation) > 0 ? Number(ctx.prices.valuation) : 0;
+    if (p && !confirm("Get value, rent and comps ($" + p.toFixed(2) + ")?")) return;
+    b.textContent = "Getting value & comps\u2026";
+    const v = await sb.functions.invoke("valuation", { body: { property_id: propertyId } });
+    if (v.error) { msg.className = "msg err"; msg.style.marginTop = "0"; msg.textContent = "Value: " + await errOf(v); b.textContent = "Get value & comps"; return; }
+    aiFlash = "Value and comps are in. Run AI analysis again to use them.";
+    if (pp) { renderPipePanel(propertyId, pp); renderDealPanel(leadId, propertyId, dp, pp); }
+    else { msg.textContent = aiFlash; aiFlash = ""; b.textContent = "Got value & comps"; }
   };
   run.onclick = () => go("ai");
   all.onclick = () => go("all");
