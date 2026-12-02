@@ -2724,6 +2724,25 @@ function readFailed(error, what) {
   flashMsg("Couldn't load " + what + ". Check your connection and try again.");
   return true;
 }
+// lot size, shape and zoning from the county or city parcel map (properties.lot_sqft, lot_dims, zoning): same wording as the AI analysis
+function lotText(sqft) {
+  const sf = Number(sqft); if (!(sf > 0)) return null;
+  const ac = sf / 43560, acTxt = ac < 0.1 ? ac.toFixed(2) : ac < 10 ? ac.toFixed(2).replace(/0$/, "") : ac.toFixed(1);
+  const sft = Math.round(sf).toLocaleString("en-US");
+  return ac >= 1 ? acTxt + " acres (" + sft + " sq ft)" : sft + " sq ft (" + acTxt + " acre)";
+}
+function lotLine(p) { const t = lotText(p && p.lot_sqft); return t ? t + (p.lot_dims ? ", " + p.lot_dims : "") : null; }
+function lotShort(p) {   // for the key facts row: "1,395 sq ft lot", "2.4 acre lot"
+  const sf = Number(p && p.lot_sqft); if (!(sf > 0)) return null;
+  const ac = sf / 43560;
+  return ac >= 1 ? (ac < 10 ? ac.toFixed(2).replace(/0$/, "") : ac.toFixed(1)) + " acre lot" : Math.round(sf).toLocaleString("en-US") + " sq ft lot";
+}
+function zoningLine(p) { return p && p.zoning ? p.zoning + (p.zoning_desc && p.zoning_desc !== p.zoning ? " (" + p.zoning_desc + ")" : "") : null; }
+// the tax roll's land value over the lot size: a floor to compare land prices against, not a market price
+function landPerSqft(p) {
+  const sf = Number(p && p.lot_sqft), v = Number(p && p.land_value);
+  return sf > 0 && v > 0 ? { per: v / sf, text: "County land value " + money(v) + " for " + Math.round(sf).toLocaleString("en-US") + " sq ft of lot, about $" + (v / sf).toFixed(2) + " per sq ft. That's the tax roll's figure, a floor to compare land prices against, not a market price." } : null;
+}
 function fillKeyFacts(v) {   // backfill year / beds / baths / sq ft from the RentCast subject when county data lacks them
   const kf = $("keyFacts"); if (!kf || !v || !v.subject) return;
   const have = kf.textContent, s = v.subject, add = (t) => kf.append(el("span", { text: t }));
@@ -2751,6 +2770,7 @@ async function openDetail(id) {
   kfAdd(p.year_built ? "Built " + p.year_built : null);
   kfAdd(p.beds ? p.beds + " bd" : null); kfAdd(p.baths ? p.baths + " ba" : null);
   kfAdd(p.sqft ? Number(p.sqft).toLocaleString("en-US") + " sq ft" : null);
+  kfAdd(lotShort(p)); kfAdd(p.zoning ? "Zoned " + p.zoning : null);
   kfAdd(p.garage || (p.raw && p.raw.garage) ? "Garage " + (p.garage || p.raw.garage) : null);
   box.append(kf);
   const jump = el("div", { class: "jumpbar" });
@@ -2778,6 +2798,8 @@ async function openDetail(id) {
   fact("Land / building", p.land_value ? money(p.land_value) + " / " + money(p.impr_value) : null);
   fact("Year built", p.year_built); fact("Size", p.sqft ? Number(p.sqft).toLocaleString() + " sq ft" : null);
   fact("Beds / baths", p.beds ? p.beds + " / " + (p.baths ?? "?") : null);
+  fact("Lot size", lotLine(p) || "Not on file yet");
+  fact("Zoning", zoningLine(p));
   fact("Owned since", p.deed_date || p.last_sale_date);
   const tags = [p.absentee && "Absentee", p.out_of_state && "Out of state", p.corporate_owner && "Company-owned",
     p.senior_exempt && "Senior (65+)", p.homestead && "Homestead"].filter(Boolean).join(", ");
@@ -4318,6 +4340,8 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   renderAiSection(leadId, dp, propertyId, pp);
   // value & rent (RentCast) — as-is value with comps; you judge the ARV
   dp.append(el("h3", { text: "Value & rent" }));
+  const lp = landPerSqft(window.__prop);   // shown for every lead with a lot size; for land it's the main number
+  if (lp) dp.append(el("p", { class: "sub", style: "margin:2px 0 6px", text: lp.text }));
   const vbox = el("div");
   const vmsg = el("span", { class: "sub", role: "status" });
   const showVal = (v) => {
@@ -5272,6 +5296,7 @@ function renderAnalysis(box, a, at) {
     const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
     const row = (k, v) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0", text: v })); };
     for (const [k, v] of wholesaleRows(r.wholesale)) row(k, v);
+    if (r.lot) row("Lot", (r.lot.text || "Size unknown") + (r.lot.shape ? ", " + r.lot.shape : "") + (r.lot.zoning ? ". Zoned " + r.lot.zoning + (r.lot.zoning_desc && r.lot.zoning_desc !== r.lot.zoning ? " (" + r.lot.zoning_desc + ")" : "") : ""));
     if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
     if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
     row("Value source", r.value_source);
