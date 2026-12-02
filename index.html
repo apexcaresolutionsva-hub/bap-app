@@ -5674,6 +5674,49 @@ function wholesaleRows(w) {
   }
   return rows;
 }
+// Photo condition grade (ai-analysis v32): the rating, what was seen with its confidence, decline vs older photos, the
+// graded photos with their credits, and a Google Street View link to look for yourself.
+const COND_ISSUE = { roof_tarp: "Tarp on roof", roof_damage: "Roof damage", boarded_windows: "Boarded windows", broken_windows: "Broken windows",
+  overgrowth: "Overgrowth", damaged_siding: "Damaged siding", debris: "Debris", green_pool: "Green or empty pool", fire_damage: "Fire damage",
+  structural: "Structural damage", vacant_signs: "Looks vacant", other: "Other" };
+const safeUrl = (u) => typeof u === "string" && /^https:\/\//.test(u) ? u : null;
+function conditionBlock(c) {
+  const wrap = el("div", { style: "margin:6px 0 8px" });
+  wrap.append(el("div", { class: "sub", style: "font-weight:600", text: "Condition from photos" }));
+  const sv = safeUrl(c.street_view);
+  const svLink = sv ? el("a", { href: sv, target: "_blank", rel: "noopener", text: "Open Google Street View" }) : null;
+  if (!c.rating && !c.summary) {   // not graded this time
+    wrap.append(el("p", { class: "sub", style: "margin:2px 0" }, (c.skipped || "No photo grade.") + (svLink ? " " : ""), svLink));
+    return wrap;
+  }
+  const tone = c.rating && c.rating <= 2 ? " warn" : c.rating >= 4 ? " signed" : "";
+  wrap.append(el("p", { style: "margin:4px 0" }, el("span", { class: "badge" + tone, text: (c.rating ? c.rating + "/5 " : "") + (c.label || "") }), " ",
+    el("span", { text: c.summary || "" })));
+  if (c.trend === "decline" || c.trend === "improved") wrap.append(el("p", { class: "sub", style: "margin:2px 0",
+    text: (c.trend === "decline" ? "Looks worse than in older photos" : "Looks better than in older photos") + (c.trend_detail ? ": " + c.trend_detail : ".") }));
+  if (c.findings && c.findings.length) {
+    const ul = el("ul", { style: "margin:4px 0 4px 18px;padding:0;font-size:14px" });
+    for (const f of c.findings) ul.append(el("li", {}, el("b", { text: (COND_ISSUE[f.issue] || f.issue) + ": " }), f.detail || "",
+      el("span", { class: "sub", text: " (" + (f.confidence || "low") + " confidence" + (f.photos && f.photos.length ? ", photo " + f.photos.join(", ") : "") + ")" })));
+    wrap.append(ul);
+  }
+  const ph = (c.photos || []).filter((p) => safeUrl(p.url) || safeUrl(p.link));
+  if (ph.length) {
+    const strip = el("div", { style: "display:flex;gap:8px;overflow-x:auto;padding:4px 0" });
+    for (const p of ph) {
+      const img = safeUrl(p.url) ? el("img", { src: p.url, alt: (p.kind === "aerial" ? "Aerial photo " : "Street photo ") + (p.when || ""), loading: "lazy",
+        style: "width:150px;height:110px;object-fit:cover;border-radius:6px;display:block" }) : null;
+      const credit = safeUrl(p.link) ? el("a", { href: p.link, target: "_blank", rel: "noopener", text: p.credit || "Mapillary" }) : (p.credit || "");
+      strip.append(el("figure", { style: "margin:0;flex:0 0 150px;font-size:11px" }, img,
+        el("figcaption", { class: "sub" }, "Photo " + p.n + ", " + (p.when || "") + (p.facing ? ", facing " + p.facing : "") + ". ", credit)));
+    }
+    wrap.append(strip);
+  }
+  wrap.append(el("p", { class: "sub", style: "margin:2px 0;font-size:12px" },
+    "AI read of dated outside photos" + (c.graded_at ? ", graded " + when(c.graded_at) : "") + ". It can't see inside. ", svLink));
+  return wrap;
+}
+
 // equity next to the ARV: the mortgage record from a Work this lead order, or the free county estimate, labelled
 function equityLine(e) {
   if (!e) return "";
@@ -5761,6 +5804,7 @@ function renderAnalysis(box, a, at, act) {
       det.append(el("div", { class: "sub", style: "font-size:12px", text: "Due counts in full, likely about half, maybe only in the high end. A budget to check, not a bid: walk it to firm it up." }));
       box.append(det);
     }
+    if (r.condition) box.append(conditionBlock(r.condition));
     const cu = r.comps_used || [];
     if (cu.length) { // the comps behind the ARV basis: sold vs listing, closest first, with what's off about each
       box.append(el("div", { class: "sub", style: "margin-top:4px;font-weight:600", text: "Comps used (" + cu.length + ")" }));
@@ -5830,6 +5874,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
   const run = el("button", { class: "primary small", type: "button", text: "Run AI analysis" });
   const all = el("button", { class: "ghost small", type: "button", text: "Research this lead (all steps)" });
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Run AI analysis reviews this lead with the value, comps and owner info BAP already has: no skip trace, no paid lookups. " +
+    "Both also grade the house's outside from aerial and street photos, included in the price. " +
     "Research this lead does every research step in one tap: value and comps, owner phones, then the AI summary. To mail, email, text or call the owner, use Work this lead." }),
     el("div", { class: "row2" }, run, all, msg), box);
   // the analysis's own action buttons: "Check the mortgage" runs Work this lead; "Get value & comps" pulls comps
