@@ -2492,6 +2492,22 @@ async function bapHomeAt(a, label) {
   const items = (data && data.mode === "pins" ? data.items : []) || [];
   return { hit: items.find((it) => sameHouse(want, it.a)) || null, error };
 }
+// Zillow search link for one house. Zillow reads its own slug best: "813-Hayes-St-Norfolk,-VA-23504_rb". With no city or
+// ZIP on file the county stands in, and when the map knows where the house is the search is pinned to that spot, so
+// Zillow can't jump to a same-named street in another state (Dec 2 2026: a Norfolk, VA home opened Altamont, NY).
+function zillowUrl(o) {
+  const clean = (x) => String(x || "").replace(/[#,]/g, " ").trim().replace(/\s+/g, "-");
+  const st = String(o.state || "").trim();
+  const city = o.city || String(o.county || "").replace(/\s+(city|county)$/i, "");
+  const slug = [clean(o.line), clean(city)].filter(Boolean).join("-") + (st ? ",-" + clean(st) : "") + (o.zip ? "-" + clean(o.zip) : "");
+  let url = "https://www.zillow.com/homes/" + encodeURIComponent(slug).replace(/%2C/g, ",") + "_rb/";
+  if (o.lat != null && o.lng != null) {
+    const d = 0.004;
+    url += "?searchQueryState=" + encodeURIComponent(JSON.stringify({ mapBounds: { west: o.lng - d, east: o.lng + d, south: o.lat - d, north: o.lat + d },
+      usersSearchTerm: [o.line, city, st, o.zip].filter(Boolean).join(" "), isMapVisible: true }));
+  }
+  return url;
+}
 async function showAddressCard(q, known, deal) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
@@ -2510,7 +2526,7 @@ async function showAddressCard(q, known, deal) {
     (hit.s != null ? " · BAP score " + hit.s : "") + (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
   else box.append(el("div", { class: "sub", style: "margin:6px 0", text: "Not on BAP's distress lists yet." }));
   const links = el("div", { class: "row2" },
-    el("a", { href: "https://www.zillow.com/homes/" + encodeURIComponent(a.label || q) + "_rb/", target: "_blank", rel: "noopener", text: "Zillow" }),
+    el("a", { href: zillowUrl({ line: a.label || q, lat: a.lat, lng: a.lng }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.redfin.com/search#query=" + encodeURIComponent(a.label || q), target: "_blank", rel: "noopener", text: "Redfin" }));
   box.append(links);
@@ -2830,7 +2846,7 @@ async function openDetail(id) {
   const enc = encodeURIComponent(full);
   const links = el("p", { class: "links" },
     el("a", { href: "https://www.google.com/maps/search/?api=1&query=" + enc, target: "_blank", rel: "noopener", text: "Google Maps" }),
-    el("a", { href: "https://www.zillow.com/homes/" + encodeURIComponent(full.replace(/,/g, "")) + "_rb/", target: "_blank", rel: "noopener", text: "Zillow" }),
+    el("a", { href: zillowUrl({ line: p.address_line, city: p.city, state: p.state, zip: p.zip, county: p.county }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/search?q=" + encodeURIComponent('"' + (p.address_line || "") + '" ' + (p.zip || "")), target: "_blank", rel: "noopener", text: "Search the web" }));
   if (p.county === "Dallas" && p.apn)
     links.append(el("a", { href: "https://www.dallascad.org/AcctDetailRes.aspx?ID=" + encodeURIComponent(p.apn), target: "_blank", rel: "noopener", text: "Dallas appraisal record" }));
