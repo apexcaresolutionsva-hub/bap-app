@@ -1231,7 +1231,21 @@ function buildCountyPicker() {
   };
   renderCountyChips();
 }
+// Dec 2 2026 (migration 100): a home with no foreclosure, tax or code filing isn't a distress lead, so it stays off the
+// map, the lead list, the counts and exports (owner's call). It is still scored, and tapping or searching the house
+// still shows everything BAP has on it. The address card looks the house up by number and street. Both wait until the
+// server has migration 100, then switch on.
+let HIDE_NO_FILING = false, ADDR_LOOKUP = false;
+async function loadLeadFeatures() {
+  try {
+    const { data, error } = await sb.rpc("lead_filters_supported");
+    if (!error && Array.isArray(data)) { HIDE_NO_FILING = data.includes("any_filing"); ADDR_LOOKUP = data.includes("lead_at_address"); }
+  } catch (e) { /* older server: everything behaves as before */ }
+}
+// the lead types to send: what's ticked, or with nothing ticked, every home that has a filing
+const kindsArg = (f) => f.kinds.length ? f.kinds : HIDE_NO_FILING ? ["any_filing"] : null;
 async function buildStaticFilters() {
+  await loadLeadFeatures();
   const k = $("fKinds");
   const was = checked("fKinds");
   const { data: counts, error: kErr } = await sb.rpc("lead_kind_counts");
@@ -1240,6 +1254,7 @@ async function buildStaticFilters() {
   k.textContent = "";
   const none = [];
   for (const [v, t] of Object.entries(KINDS)) {
+    if (v === "owner_signal" && HIDE_NO_FILING) continue;    // not a lead type any more: those homes are never listed as leads
     const box = el("input", { type: "checkbox", value: v, "data-f": "kind" }); box.checked = was.includes(v);
     const lab = el("label", {}, box, t, el("span", { class: "n", text: known ? (n[v] || 0).toLocaleString("en-US") : "" }));
     if (known && !n[v] && !box.checked) { lab.classList.add("zero", "nodata"); box.disabled = true; lab.title = "BAP has no " + t.toLowerCase() + " leads yet"; none.push(t); }
@@ -1259,7 +1274,7 @@ async function buildStaticFilters() {
 }
 // live counts: what each unchecked box would give with the other choices; zero options are dimmed
 async function updateFacets(f) {
-  const base = { p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null, p_flags: f.flags.length ? f.flags : null };
+  const base = { p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null };
   const bb = (typeof leadMap !== "undefined" && leadMap && typeof mapReady !== "undefined" && mapReady) ? leadMap.getBounds() : null;
   const { data } = bb ? await sb.rpc("lead_facets_view", { ...base, p_west: bb.getWest(), p_south: bb.getSouth(), p_east: bb.getEast(), p_north: bb.getNorth() })
                       : await sb.rpc("lead_facets", base);
@@ -1731,7 +1746,7 @@ const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.l
 function mapArgs(f) {
   const b = leadMap.getBounds();
   return { p_west: b.getWest(), p_south: b.getSouth(), p_east: b.getEast(), p_north: b.getNorth(), p_zoom: Math.round(leadMap.getZoom()),
-    p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null, p_flags: f.flags.length ? f.flags : null,
+    p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null,
     p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null, p_q: f.q || null,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null, p_area: drawArea ? JSON.stringify(drawArea) : null,
     ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}) };
@@ -2212,24 +2227,46 @@ function listingLine(d) {
   const parts = [d.price != null ? "asking " + money(d.price) : "", d.arv != null ? "their ARV " + money(d.arv) : ""].filter(Boolean);
   return "Wholesaler listing" + (d.company || d.source_name ? ": " + (d.company || d.source_name) : "") + (parts.length ? " · " + parts.join(" · ") : "");
 }
+// the BAP home at this address: house number and street must match. The server does it once it has lead_at_address
+// (free accounts only get addresses without the house number); before that, members match on the pins' full addresses.
+function houseKey(s) {
+  const m = String(s || "").toUpperCase().match(/^\s*(\d+[A-Z]?)\s+([^,]+)/);
+  if (!m) return null;
+  const word = m[2].replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).find((w) => w && !/^(N|S|E|W|NE|NW|SE|SW|NORTH|SOUTH|EAST|WEST)$/.test(w));
+  return word ? { num: m[1], word } : null;
+}
+function sameHouse(want, addr) {
+  const got = houseKey(addr);
+  return !!(want && got && got.num === want.num && (" " + String(addr).toUpperCase().replace(/[^A-Z0-9 ]/g, " ") + " ").includes(" " + want.word + " "));
+}
+async function bapHomeAt(a, label) {
+  const want = houseKey(label);
+  if (!want) return { hit: null, error: null };
+  if (ADDR_LOOKUP) {
+    const { data, error } = await sb.rpc("lead_at_address", { p_lat: a.lat, p_lng: a.lng, p_address: label });
+    if (!error) return { hit: data || null, error: null };
+  }
+  const d = 0.002;
+  const { data, error } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 200 });
+  const items = (data && data.mode === "pins" ? data.items : []) || [];
+  return { hit: items.find((it) => sameHouse(want, it.a)) || null, error };
+}
 async function showAddressCard(q, known, deal) {
   const a = known || await geocodeAddress(q);
   if (!a) { $("mapCount").textContent = "Couldn't find that address. Try adding the city and state."; return; }
   leadMap.flyTo({ center: [a.lng, a.lat], zoom: 17 });
   if (d4dMarker) d4dMarker.remove();
   d4dMarker = new maplibregl.Marker({ color: "#0a66d9" }).setLngLat([a.lng, a.lat]).addTo(leadMap);
-  // is it already a BAP lead? look in a tiny box around the point
-  const d = 0.0007;
-  const { data, error: hitErr } = await sb.rpc("lead_map", { p_west: a.lng - d, p_south: a.lat - d, p_east: a.lng + d, p_north: a.lat + d, p_zoom: 18, p_max_pins: 5 });
-  const hit = (data && data.mode === "pins" ? data.items : [])[0];
+  // is this house already in BAP? match its house number and street, never just the top-scoring home nearby
+  const { hit, error: hitErr } = await bapHomeAt(a, a.label || q);
   const box = el("div", { class: "mapcard", style: "max-width:270px" });
   box.append(el("b", { text: a.label || q }));
   const photoBox = el("div"); box.append(photoBox); housePhoto(photoBox, { lat: a.lat, lng: a.lng, address: a.label || q });
   if (deal) box.append(el("div", { class: "note", style: "margin:6px 0", text: listingLine(deal) }));
   if (!a.exact) box.append(el("div", { class: "sub", text: "Couldn't find that exact house number, so this is the closest match. Check the spelling, or tap the house on the map." }));
   if (hitErr) box.append(el("div", { class: "sub", text: "Couldn't check whether this house is already in BAP just now." }));
-  if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: "BAP lead: " + (hit.k || []).map((k) => KINDS[k] || k).join(", ") +
-    (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
+  if (hit) box.append(el("div", { class: "note", style: "margin:6px 0", text: ((hit.k || []).length ? "BAP lead: " + hit.k.map((k) => KINDS[k] || k).join(", ") : "In BAP records, not a distress lead (no foreclosure, tax or code filing)") +
+    (hit.s != null ? " · BAP score " + hit.s : "") + (hit.v ? " · county value " + money(hit.v) : "") + (hit.o ? " · owner " + hit.o : "") }));
   else box.append(el("div", { class: "sub", style: "margin:6px 0", text: "Not on BAP's distress lists yet." }));
   const links = el("div", { class: "row2" },
     el("a", { href: "https://www.zillow.com/homes/" + encodeURIComponent(a.label || q) + "_rb/", target: "_blank", rel: "noopener", text: "Zillow" }),
@@ -2357,7 +2394,7 @@ $("heatBtn").onclick = () => {
 /* ---------- search ---------- */
 let NEAREST_OK = true;   // server sorts by distance once lead_search takes p_cx/p_cy (migration 075); else falls back to score
 function rpcArgs(f, limit, offset) {
-  return { p_counties: f.counties.length ? f.counties : null, p_kinds: f.kinds.length ? f.kinds : null,
+  return { p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f),
     p_flags: f.flags.length ? f.flags : null, p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null,
     p_q: f.q || null, p_sort: f.sort, p_limit: limit, p_offset: offset,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null,
