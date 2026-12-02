@@ -1985,7 +1985,7 @@ function openGuide() {
     ["AI deal analysis", "Open a lead, tap Add to pipeline, then Run AI analysis. It reviews what BAP already has (no skip trace, no paid lookups) and writes a one-screen deal summary. Work this lead runs every step at once: value and comps, owner phones, then the summary."],
     ["Value & comps", "As-is value, rent and nearby comparable homes with beds, baths, year and size. Re-opening within 30 days is free."],
     ["Offer and your assignment fee", "Max offer = ARV × rule % − repairs − your assignment fee. Your fee is the profit you keep when you assign the contract to a cash buyer. Press Save offer to keep the numbers."],
-    ["Mail the owner", "Inside a pipeline lead, Mail owner sends a printed postcard or letter to the owner's mailing address with your number on it. Preview is free."],
+    ["Mail the owner", "Open a lead and tap Work this lead: it goes into your pipeline and Mail the owner opens on a letter to the owner's mailing address, with your number on it. Preview is free; nothing mails until you press Mail it. Letters drafted for you show there too, ready to read and mail."],
     ["What costs money", "Prices show on each button. Opening leads, filters, the map, previews and saved estimates are free."]];
   const dl = el("dl", { class: "guide" }); for (const [k, v] of g) dl.append(el("dt", { text: k }), el("dd", { text: v }));
   const box = $("detail"); box.textContent = ""; box.append(el("h2", { text: "How BAP works" }), dl);
@@ -3679,15 +3679,22 @@ async function renderPipePanel(propertyId, pp) {
   if (error) { pp.append(el("p", { class: "msg err", text: error.message })); return; }
   if (!data) {
     pp.append(el("h3", { text: "Not in your pipeline yet" }));
-    const add = el("button", { class: "primary", type: "button", text: "Add to pipeline" });
-    add.onclick = async () => {
-      add.disabled = true; add.textContent = "Adding…";
+    // Work this lead: one tap adds it to the pipeline and opens Mail the owner on a letter (nothing is mailed until Mail it)
+    const work = el("button", { class: "primary", type: "button", text: "Work this lead" });
+    const add = el("button", { class: "ghost", type: "button", text: "Add to pipeline" });
+    const addIt = async (b, label, letter) => {
+      if (work.disabled) return;
+      work.disabled = add.disabled = true; b.textContent = "Adding…";
       const r = await sb.rpc("add_to_pipeline", { p_property: propertyId });
-      if (r.error) { add.disabled = false; add.textContent = "Add to pipeline"; pp.append(el("p", { class: "msg err", text: r.error.message })); return; }
+      if (r.error) { work.disabled = add.disabled = false; b.textContent = label; pp.append(el("p", { class: "msg err", text: r.error.message })); return; }
+      if (letter) mailFocus = propertyId;
       renderPipePanel(propertyId, pp);
       if (!$("pipe").classList.contains("hidden")) loadPipeline();
     };
-    pp.append(add); return;
+    work.onclick = () => addIt(work, "Work this lead", true);
+    add.onclick = () => addIt(add, "Add to pipeline", false);
+    pp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Work this lead adds it to your pipeline and opens a letter to the owner. Nothing is mailed until you press Mail it." }),
+      el("div", { class: "row2" }, work, add)); return;
   }
   const L = data.lead;
   pp.append(el("h3", { text: "In your pipeline" }));
@@ -4866,9 +4873,45 @@ async function loadVault() {
 
 /* ---------- à la carte services + AI deal analysis ---------- */
 let svcCache = null;
+let mailFocus = null;   // property whose lead was just opened with Work this lead: Mail the owner opens on a letter
+const LETTER_STATE = { held: "drafted, waiting for you to mail it", queued: "approved, it mails within a business day", sending: "being mailed now",
+  sent: "mailed", practice: "not mailed (practice)", blocked: "not mailed", failed: "didn't mail" };
+// A drafted letter on this lead (mail_outbox row with its own text): read it, and mail it with one press (migration 109)
+function draftLetterRow(d, setup) {
+  const when = (t) => t ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const line = el("div", { text: "Letter to " + (d.to_name || "the owner") + ": " + (LETTER_STATE[d.status] || d.status) +
+    (d.status === "sent" && d.processed_at ? " " + when(d.processed_at) : "") + (d.status !== "held" && d.status !== "sent" && d.reason ? " (" + d.reason + ")" : "") });
+  const to = el("div", { class: "sub", text: "To: " + (d.to_name || "") + ", " + (d.to_address || "no address") });
+  const read = el("button", { class: "ghost small", type: "button", text: "Read it" });
+  read.onclick = () => { setup.textContent = "";
+    const fr = el("iframe", { sandbox: "", title: "Letter to " + (d.to_name || "the owner"), style: "width:100%;height:60vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff;margin-top:8px" });
+    fr.srcdoc = d.body_html || ""; setup.append(fr); fr.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const btns = el("div", { class: "row2", style: "margin-top:6px" }, read);
+  const box = el("div", { class: "note", style: "margin:4px 0 10px" }, line, to, btns);
+  if (d.status === "held") {
+    const mail = el("button", { class: "primary small", type: "button", text: "Mail it" });
+    const m = el("span", { class: "sub", role: "status" });
+    mail.onclick = async () => {
+      if (mail.disabled) return;
+      if (!confirm("Mail this letter First Class to " + (d.to_name || "the owner") + ", " + (d.to_address || "") + "?\n\nIt prints and mails within a business day.")) return;
+      mail.disabled = true; m.textContent = "Approving…";
+      const r = await sb.rpc("mail_letter_approve", { p_id: d.id });
+      if (r.error) { mail.disabled = false; m.textContent = r.error.message; return; }
+      d.status = r.data && r.data.status || "queued";
+      line.textContent = "Letter to " + (d.to_name || "the owner") + ": " + (LETTER_STATE[d.status] || d.status);
+      mail.remove(); m.textContent = "";
+    };
+    btns.append(mail, m);
+  }
+  return box;
+}
 async function renderMailSection(leadId, propertyId, dp, ws) {
-  dp.append(el("h3", { text: "Mail the owner", style: "margin-top:16px" }));
+  const head = el("h3", { text: "Mail the owner", style: "margin-top:16px" });
+  dp.append(head);
+  const focus = mailFocus === propertyId; if (focus) mailFocus = null;
   if (ws) { dp.append(el("p", { class: "sub", text: "Off for this deal: " + ws.company + " has the owner under contract. Mailing the owner goes around them; work it through " + ws.company + "." })); return; }
+  const draftsP = sb.from("mail_outbox").select("id, to_name, to_address, status, reason, body_html, created_at, processed_at")
+    .eq("property_id", propertyId).not("body_html", "is", null).order("created_at", { ascending: false });
   const svc = await servicePrices(); try { await biz(); } catch (e) { /* prefill is best effort */ }
   const pr = (k) => priceTag(svc[k]);
   const piece = el("select", {},
@@ -4879,8 +4922,15 @@ async function renderMailSection(leadId, propertyId, dp, ws) {
   const send = el("button", { class: "primary small", type: "button", text: "Mail it" });
   const msg = el("span", { class: "sub", role: "status" });
   const setup = el("div");
+  const { data: drafts } = await draftsP.then((r) => r, () => ({ data: [] }));
+  for (const d of drafts || []) dp.append(draftLetterRow(d, setup));
+  if (drafts && drafts.length) dp.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: "Or send BAP's standard piece:" }));
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
     el("label", {}, "What to send", piece), el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
+  if (focus) {
+    if (!(drafts && drafts.length)) { piece.value = "letter"; msg.textContent = "Letter picked. Preview it free, then press Mail it."; }
+    head.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
   let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
   const ready = (m) => m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name;
   prev.onclick = async () => {
