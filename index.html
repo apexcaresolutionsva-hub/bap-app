@@ -1911,6 +1911,10 @@ function initMap() {
   leadMap.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   leadMap.addControl(new maplibregl.GeolocateControl({ trackUserLocation: false }), "bottom-right");
   leadMap.on("load", () => {
+    // lot lines: parcel outlines from free county and state maps, drawn under the pins once zoomed in to a few blocks
+    leadMap.addSource("lots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    leadMap.addLayer({ id: "lot-lines", type: "line", source: "lots", minzoom: LOT_LINES_ZOOM,
+      paint: { "line-color": "#e8590c", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.7, 19, 1.6], "line-opacity": 0.85 } });
     leadMap.addSource("leads", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     leadMap.addLayer({ id: "clusters", type: "circle", source: "leads", filter: ["==", ["get", "t"], "c"],
       paint: { "circle-color": ["get", "col"], "circle-opacity": 0.85, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
@@ -1948,8 +1952,9 @@ function initMap() {
       const it = JSON.parse(e.features[0].properties.raw);
       showMapCard(new maplibregl.Popup({ offset: 12, maxWidth: "300px" }).setLngLat(e.features[0].geometry.coordinates).setDOMContent(mapCard(it)));
     });
+    leadMap.on("moveend", () => { clearTimeout(lotTimer); lotTimer = setTimeout(loadLotLines, 250); });
     leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters()); if (listOpen) { state.page = 0; search(); } }, 300); });
-    mapReady = true; refreshMap(); updateFacets(filters());
+    mapReady = true; refreshMap(); updateFacets(filters()); loadLotLines();
     sb.rpc("map_coverage").then(({ data }) => {
       if (data && data.leads && data.approx > 0) {
         $("mapNote").textContent = Number(data.approx).toLocaleString("en-US") + " of " + Number(data.leads).toLocaleString("en-US") +
@@ -2634,6 +2639,31 @@ function finishDrawing() {
   const b = new maplibregl.LngLatBounds(); for (const c of drawArea.coordinates[0]) b.extend(c);
   leadMap.fitBounds(b, { padding: 60, maxZoom: 16 });
   state.page = 0; refreshMap(); updateFacets(filters()); if (listOpen) search();
+}
+// Lot lines (Dec 2 2026): when zoomed in close, ask the parcel-lines function for the parcel outlines around the view.
+// It reads the county's or state's own free parcel map (Seven Cities: Norfolk, Virginia Beach, then Virginia's statewide
+// map; also NC, OH, FL, NY, WA, CO and more). The box is snapped to a grid so panning a little reuses the last answer.
+const LOT_LINES_ZOOM = 16;
+let lotTimer = null, lotKey = "", lotAbort = null;
+function lotBox(b) {
+  const g = 0.004;   // ~400 m grid
+  const w = Math.floor(b.getWest() / g) * g, s = Math.floor(b.getSouth() / g) * g;
+  const e = Math.ceil(b.getEast() / g) * g, n = Math.ceil(b.getNorth() / g) * g;
+  return [w, s, e, n].map((x) => x.toFixed(3));
+}
+async function loadLotLines() {
+  if (!leadMap || !leadMap.getSource("lots")) return;
+  if (leadMap.getZoom() < LOT_LINES_ZOOM) return;   // the layer hides itself below this zoom; keep what's loaded
+  const box = lotBox(leadMap.getBounds()), key = box.join(",");
+  if (key === lotKey) return;
+  if (lotAbort) lotAbort.abort();
+  lotAbort = new AbortController();
+  try {
+    const [w, s, e, n] = box;
+    const r = await fetch(SUPABASE_URL + "/functions/v1/parcel-lines?w=" + w + "&s=" + s + "&e=" + e + "&n=" + n, { signal: lotAbort.signal });
+    const fc = await r.json();
+    if (fc && fc.type === "FeatureCollection") { leadMap.getSource("lots").setData(fc); lotKey = key; }
+  } catch (e) { /* no lines this time; the next move tries again */ }
 }
 function initDrawLayers() {
   leadMap.addSource("draw", { type: "geojson", data: drawSourceData() });
