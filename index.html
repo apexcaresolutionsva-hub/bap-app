@@ -214,8 +214,9 @@ main.results { position: relative; padding: 0; }
 .maptools > * { pointer-events: auto; flex: none; }
 /* a lead card on the map hides the floating controls so nothing covers it; they come back when the card closes */
 .mapwrap.card-open .map-top, .mapwrap.card-open .map-legend, .mapwrap.card-open .map-bottom, .mapwrap.card-open .map-note { display: none; }
-.mapsearch-box { position: relative; flex: 1; max-width: 420px; min-width: 0; margin: 0; }
-.mapsearch-box .mapsearch { width: 100%; max-width: none; box-sizing: border-box; }
+.mapsearch-box { position: relative; flex: 1; max-width: 480px; min-width: 0; margin: 0; display: flex; gap: 6px; }
+.mapsearch-box .mapsearch { flex: 1; width: auto; min-width: 0; max-width: none; box-sizing: border-box; }
+.mapsearch-box .mapsearch-go { flex: none; border-radius: 10px; box-shadow: 0 2px 8px rgba(10, 20, 35, .18); font-weight: 600; }
 /* full street-address suggestions under the map search (the browser's own list only knew cities) */
 .mapsug { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 6; background: var(--bg); border: 1px solid var(--line);
   border-radius: 10px; box-shadow: 0 6px 18px rgba(10, 20, 35, .22); overflow: hidden; max-height: 60vh; overflow-y: auto; }
@@ -481,6 +482,7 @@ tbody tr:last-child td { border-bottom: 0; }
         <form class="mapsearch-box" id="mapQForm" role="search" action="#" novalidate>
           <input type="search" id="mapQ" class="mapsearch" placeholder="City, county, ZIP, address or owner" aria-label="Search the map"
             enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
+          <button class="primary mapsearch-go" id="mapQGo" type="submit">Search</button>
           <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Search suggestions"></div>
         </form>
         <div class="maptools">

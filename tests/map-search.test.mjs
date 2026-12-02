@@ -33,6 +33,7 @@ function load() {
 test("the search box is a form, so the phone keyboard's Search key runs it", () => {
   assert.match(html, /<form class="mapsearch-box" id="mapQForm"[^>]*>/);
   assert.match(html, /id="mapQ"[^>]*enterkeyhint="search"/);
+  assert.match(html, /<button class="primary mapsearch-go" id="mapQGo" type="submit">Search<\/button>/, "a visible Search button sits next to the box");
   assert.match(html, /\$\("mapQForm"\)\.addEventListener\("submit"/);
   assert.doesNotMatch(html, /e\.key !== "Enter" \|\| !mapReady/, "the old Enter-only handler that turned a city into an owner filter is gone");
 });
