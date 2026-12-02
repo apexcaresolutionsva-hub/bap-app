@@ -4567,7 +4567,7 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   };
   grid.addEventListener("change", () => saveOffer(false));
   save.onclick = () => saveOffer(true);
-  await renderMailSection(leadId, propertyId, dp, ws);
+  await renderMailSection(leadId, propertyId, dp, ws, o);
   await renderRehabSection(leadId, dp);
   renderModelSection(leadId, dp, o);
   // contracts
@@ -4977,12 +4977,12 @@ function draftLetterRow(d, setup) {
 // the return address and phone printed on every piece: mailing is ready once these are saved and practice mode is off
 const mailReady = (m) => !!(m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name);
 // free preview of BAP's standard piece for one owner, in a new window (or right here when pop-ups are blocked)
-async function previewPiece(propertyId, pieceVal, msg, setup) {
+async function previewPiece(propertyId, pieceVal, msg, setup, offer) {
   msg.textContent = "Building preview…";
   // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
   const w = window.open("", "_blank");
   if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
-  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal } });
+  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal, ...(offer ? { offer } : {}) } });
   if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
   const miss = (r.data.missing || []);
   msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
@@ -5250,7 +5250,7 @@ async function blitzRun(facts, plan, o) {
   }
   return { facts, lines };
 }
-async function renderMailSection(leadId, propertyId, dp, ws) {
+async function renderMailSection(leadId, propertyId, dp, ws, saved) {
   const head = el("h3", { text: "Mail the owner", style: "margin-top:16px" });
   dp.append(head);
   if (ws) { dp.append(el("p", { class: "sub", text: "Off for this deal: " + ws.company + " has the owner under contract. Mailing the owner goes around them; work it through " + ws.company + "." })); return; }
@@ -5266,19 +5266,45 @@ async function renderMailSection(leadId, propertyId, dp, ws) {
   const send = el("button", { class: "primary small", type: "button", text: "Mail it" });
   const msg = el("span", { class: "sub", role: "status" });
   const setup = el("div");
+  // optional cash offer printed on this one card (migration 098 / crm-mail v20). Filled in from the AI's opening offer,
+  // else the member's saved max offer; it's their number to change. Off unless they tick it.
+  const maxOffer = saved && Number(saved.mao) > 0 ? Math.round(Number(saved.mao)) : null;
+  const offerOn = el("input", { type: "checkbox", id: "mailOfferOn" });
+  const offerAmt = el("input", { id: "mailOfferAmt", inputmode: "decimal", placeholder: "e.g. 95000", style: "max-width:160px" });
+  const offerNote = el("p", { class: "sub", style: "margin:4px 0 0" });
+  const offerBox = el("div", { style: "display:none;margin-top:6px" }, el("label", {}, "Cash offer on the card ($)", offerAmt), offerNote);
+  const offerVal = () => { const n = Math.round(Number(String(offerAmt.value).replace(/[$,\s]/g, ""))); return offerOn.checked && isFinite(n) && n > 0 ? n : null; };
+  const offerCheck = () => {
+    const n = offerVal(); const w = [];
+    if (offerOn.checked && (n == null || n < 1000)) w.push("Enter at least $1,000, or untick the offer.");
+    if (n && maxOffer && n > maxOffer) w.push("That's " + money(n - maxOffer) + " above your saved max offer of " + money(maxOffer) + ".");
+    offerNote.textContent = (w.length ? w.join(" ") + " " : "") + "It prints exactly this amount, good for 30 days, marked as a preliminary offer that isn't binding until you see the house and both sign a purchase agreement.";
+  };
+  offerOn.onchange = () => { offerBox.style.display = offerOn.checked ? "" : "none"; offerCheck(); };
+  offerAmt.oninput = offerCheck;
+  if (maxOffer) offerAmt.value = maxOffer;
+  sb.from("ai_analyses").select("result").eq("lead_id", leadId).order("created_at", { ascending: false }).limit(1).then(({ data: a }) => {
+    const open = a && a[0] && a[0].result && a[0].result.offer && Number(a[0].result.offer.open);
+    if (open > 0 && !offerAmt.dataset.touched) { offerAmt.value = Math.round(open); offerCheck(); }
+  });
+  offerAmt.addEventListener("input", () => { offerAmt.dataset.touched = "1"; });
   const { data: drafts } = await draftsP.then((r) => r, () => ({ data: [] }));
   for (const d of drafts || []) dp.append(draftLetterRow(d, setup));
   if (drafts && drafts.length) dp.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: "Or send BAP's standard piece:" }));
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
-    el("label", {}, "What to send", piece), el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
+    el("label", {}, "What to send", piece),
+    el("label", { style: "display:flex;gap:6px;align-items:center;margin-top:6px;font-weight:400" }, offerOn, "Put my cash offer on this card"), offerBox,
+    el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
   let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
-  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup);
+  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup, offerVal());
   const doSend = async () => {
+    const amt = offerVal();
+    if (offerOn.checked && (amt == null || amt < 1000)) { offerCheck(); msg.textContent = "Enter your cash offer, or untick it."; return; }
     send.disabled = true; msg.textContent = "Adding to today's mail…";
-    const r = await sb.rpc("mail_queue", { p_property_ids: [propertyId], p_template: "cash_offer_1", p_piece: piece.value });
+    const r = await sb.rpc("mail_queue", { p_property_ids: [propertyId], p_template: "cash_offer_1", p_piece: piece.value, ...(amt ? { p_offer: amt } : {}) });
     send.disabled = false;
     if (r.error) { msg.textContent = r.error.message; return; }
-    msg.textContent = r.data.queued ? "Queued. It's printed and mailed within a business day; you'll see it in the lead's history." :
+    msg.textContent = r.data.queued ? "Queued" + (r.data.offer ? " with your " + money(r.data.offer) + " cash offer" : "") + ". It's printed and mailed within a business day; you'll see it in the lead's history." :
       "Not queued: this owner has no readable mailing address, is marked do-not-mail, or was already mailed this piece.";
   };
   send.onclick = () => {
