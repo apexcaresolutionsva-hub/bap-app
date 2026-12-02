@@ -189,6 +189,20 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .saved { display: grid; gap: 8px; }
 .hint { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
 .ghost { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 12px; cursor: pointer; }
+/* buttons show they can be pressed: they light up on hover, sink on press, and fade while they run */
+.primary, .ghost { transition: background-color .12s, border-color .12s, filter .12s, transform .05s; }
+.primary:hover { filter: brightness(1.1); }
+.ghost:hover { border-color: var(--brand); background: rgba(10, 102, 217, .08); }
+.primary:active, .ghost:active { transform: translateY(1px); }
+.primary:disabled, .ghost:disabled { opacity: .55; cursor: progress; filter: none; transform: none; }
+.ghost.aiAct { border-color: var(--brand); color: var(--brand); font-weight: 600; margin-left: 4px; }
+/* AI deal analysis: the deciding numbers as tiles, then one row per topic with its reason in grey */
+.aiTiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.aiTile { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; background: var(--panel); }
+.aiTile b { display: block; font-size: 17px; line-height: 1.3; }
+.aiTile .sub { font-size: 12px; }
+.aiRows dt { font-weight: 600; }
+.aiRows dd .sub { font-size: 12.5px; margin-top: 1px; }
 
 main.results { padding: 18px 22px; min-width: 0; }
 main.results { position: relative; padding: 0; }
@@ -5276,7 +5290,7 @@ function equityLine(e) {
   else if (e.loan_balance != null) parts.push((e.estimate ? "loan about " : "loan balance ") + money(e.loan_balance));
   return parts.join(", ") + ". " + (e.source || "") + (e.checked ? " (" + e.checked + ")" : "");
 }
-function renderAnalysis(box, a, at) {
+function renderAnalysis(box, a, at, act) {
   box.textContent = "";
   if (!a) return;
   const r = a;
@@ -5293,22 +5307,46 @@ function renderAnalysis(box, a, at) {
       el("span", { class: "sub", text: au.sale_date + (au.kind === "foreclosure" ? ". The owner can reinstate or sell before the sale. " : ". The owner still holds title until the sale. ") + (au.redemption || "") })));
     else if (au && au.status === "struck_off_to_county") box.append(el("p", { class: "sub", text: "Struck off to the county: bought through the county resale, not from the owner." }));
     if (r.why && r.why.length) { const ul = el("ul", { style: "margin:6px 0 6px 18px;padding:0;font-size:14px" }); for (const w of r.why) ul.append(el("li", { text: w })); box.append(ul); }
-    const dl = el("dl", { class: "event", style: "display:grid;grid-template-columns:auto 1fr;gap:4px 12px;border:0;padding:6px 0" });
-    const row = (k, v) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0", text: v })); };
+    // the numbers that decide it, big and first; the reasons sit in grey under each row below
+    const L = r.land || null;                       // a lot: land value and BAP's land offer, never a house ARV
+    const tiles = el("div", { class: "aiTiles" });
+    const tile = (label, value, sub) => { if (value) tiles.append(el("div", { class: "aiTile" }, el("div", { class: "sub", text: label }), el("b", { text: value }), sub ? el("div", { class: "sub", text: sub }) : null)); };
+    if (L) tile("Land value", L.mid == null ? "Unknown" : L.low != null && L.low !== L.high ? money(L.low) + " to " + money(L.high) : money(L.mid), L.per_sqft ? "$" + Number(L.per_sqft).toFixed(2) + " per sq ft" : "");
+    else if (r.arv) tile(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv), r.arv_supported ? "from comps" : "no comps yet");
+    const maxO = r.offer && r.offer.max != null ? r.offer.max : L && L.offer ? L.offer.max_offer : null;
+    if (maxO != null) tile("Max offer", money(maxO), r.offer && r.offer.open != null ? "open at " + money(r.offer.open) : "");
+    const td = r.taxes_detail || null;
+    if (r.taxes_owed) tile("Back taxes", money(r.taxes_owed), td && td.tax_only ? "payoff; tax alone " + money(td.tax_only) : r.years_delinquent ? r.years_delinquent + " years behind" : "");
+    if (L) tile("Repairs", "None", "land, no building");
+    else if (r.repairs && (r.repairs.low != null || r.repairs.high != null)) tile("Repairs", rng(r.repairs), "");
+    if (tiles.children.length) box.append(tiles);
+    const dl = el("dl", { class: "event aiRows", style: "display:grid;grid-template-columns:auto 1fr;gap:6px 12px;border:0;padding:6px 0" });
+    // row(label, main, detail): the main answer in plain text, the reason under it in grey; main may be a node (a button)
+    const row = (k, v, detail) => { if (v) dl.append(el("dt", { class: "sub", text: k }), el("dd", { style: "margin:0" }, v, detail ? el("div", { class: "sub", text: detail }) : null)); };
+    const btn = (text, fn, primary) => { const b = el("button", { class: (primary ? "primary" : "ghost") + " small aiAct", type: "button", text });
+      b.onclick = async () => { if (b.disabled) return; b.disabled = true; try { await fn(b); } finally { b.disabled = false; } }; return b; };
     for (const [k, v] of wholesaleRows(r.wholesale)) row(k, v);
-    if (r.lot) row("Lot", (r.lot.text || "Size unknown") + (r.lot.shape ? ", " + r.lot.shape : "") + (r.lot.zoning ? ". Zoned " + r.lot.zoning + (r.lot.zoning_desc && r.lot.zoning_desc !== r.lot.zoning ? " (" + r.lot.zoning_desc + ")" : "") : ""));
-    if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""));
-    if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv) + (r.arv.basis ? ". " + r.arv.basis : ""));
-    row("Value source", r.value_source);
-    if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
-    if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
-    if (r.equity) row("Equity", equityLine(r.equity));
+    if (r.lot) row("Lot", (r.lot.text || "Size unknown") + (r.lot.shape ? ", " + r.lot.shape : "") + (r.lot.zoning ? ". Zoned " + r.lot.zoning + (r.lot.zoning_desc && r.lot.zoning_desc !== r.lot.zoning ? " (" + r.lot.zoning_desc + ")" : "") : ""),
+      L && L.buildable ? "Buildable: " + L.buildable : "");
+    if (r.taxes_owed) row("Taxes owed", money(r.taxes_owed) + (r.years_delinquent ? " · " + r.years_delinquent + " years behind" : "") + (r.tax_lawsuit ? " · tax lawsuit filed" : ""), td && td.note ? td.note : "");
+    if (L) row("Land value", L.mid == null ? "Unknown" : L.low != null && L.low !== L.high ? money(L.low) + " to " + money(L.high) : money(L.mid), L.basis);
+    else {
+      if (r.arv) row(r.arv_supported ? "ARV" : "Value (rough)", rng(r.arv), r.arv.basis || "");
+      row("Value source", r.value_source);
+      if (r.arv_basis && r.arv_basis.text) row("ARV basis", (r.arv_basis.low != null ? money(r.arv_basis.low) + " to " + money(r.arv_basis.high) + ". " : "") + r.arv_basis.text);
+      if (r.arv) row("Value check", valueCheck((r.as_is_value && r.as_is_value.value) ?? (window.__lastAvm && window.__lastAvm.value), r.arv.low, r.arv.high));
+    }
+    const eq = r.equity;
+    if (eq && eq.pct == null && act && act.work && /^Not looked up/.test(eq.source || ""))
+      row("Equity", el("span", {}, "Not looked up yet ", btn("Check the mortgage", () => act.work())), "Runs Work this lead: the mortgage record, owner phones and a fresh analysis. It shows the cost before anything runs.");
+    else if (eq) row("Equity", equityLine(eq));
     if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
-    if (r.repairs) row("Repairs", rng(r.repairs) + (r.repairs.basis ? ". " + r.repairs.basis : ""));
-    if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : "") + (r.offer.basis ? ". " + r.offer.basis : ""));
-    if (r.exit && r.exit.best) row("Best exit", r.exit.best + (r.exit.why ? ". " + r.exit.why : "") + (r.exit.backup ? " Backup: " + r.exit.backup : ""));
+    if (!L && r.repairs) row("Repairs", rng(r.repairs), r.repairs.basis || "");
+    if (r.offer && (r.offer.open != null || r.offer.max != null)) row("Offer", (r.offer.open != null ? "Open at " + money(r.offer.open) : "") + (r.offer.max != null ? (r.offer.open != null ? ", max " : "Max ") + money(r.offer.max) : ""), r.offer.basis || "");
+    if (r.fee && r.fee.fee) row("Assignment fee", money(r.fee.fee), r.fee.source);
+    if (r.exit && r.exit.best) row("Best exit", r.exit.best, [r.exit.why, r.exit.backup ? "Backup: " + r.exit.backup : ""].filter(Boolean).join(" "));
     row("Deadline", r.deadline);
-    if (r.contact) row("Contact", [r.contact.allowed, r.contact.how].filter(Boolean).join(". "));
+    if (r.contact) row("Contact", r.contact.allowed || r.contact.how, r.contact.allowed ? r.contact.how : "");
     box.append(dl);
     const re = r.repairs_estimate;
     if (re && re.items && re.items.length) { // BAP's line-item repair budget (age, size, local weather): what's in the repair number
@@ -5369,7 +5407,13 @@ function renderAnalysis(box, a, at) {
     use.onclick = () => { const mid = (o) => o.low != null && o.high != null ? Math.round((Number(o.low) + Number(o.high)) / 2) : (o.high ?? o.low);
       if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) $("oRep").value = mid(r.repairs); $("oRep").dataset.touched = r.repairs ? "1" : ""; $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").dispatchEvent(new Event("change", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
     box.append(use);
-  } else if (r.v === 2) box.append(el("p", { class: "sub", text: "Pull value & rent (comps) before using these numbers in an offer." }));
+  } else if (r.v === 2 && !r.land) {
+    if (act && act.value) {
+      const vb = el("button", { class: "ghost small aiAct", type: "button", text: "Get value & comps" });
+      vb.onclick = async () => { if (vb.disabled) return; vb.disabled = true; try { await act.value(vb); } finally { vb.disabled = false; } };
+      box.append(el("div", { class: "row2", style: "flex-wrap:wrap;margin:6px 0" }, vb, el("span", { class: "sub", text: "Comps come first, then these numbers can go into your offer." })));
+    } else box.append(el("p", { class: "sub", text: "Pull value & rent (comps) before using these numbers in an offer." }));
+  }
   box.append(el("p", { class: "note", text: "AI analysis is decision support from the data BAP has, not legal or financial advice. Verify before you offer." }));
 }
 let aiFlash = "";
@@ -5394,6 +5438,8 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Run AI analysis reviews this lead with the value, comps and owner info BAP already has: no skip trace, no paid lookups. " +
     "Work this lead does every step in one tap: value and comps, owner phones, then the AI summary. Skip trace and Get value & rent also have their own buttons." }),
     el("div", { class: "row2" }, run, all, msg), box);
+  // the analysis's own action buttons: "Check the mortgage" runs Work this lead; "Get value & comps" pulls comps
+  const act = { work: () => go("all"), value: propertyId ? (b) => getValue(b) : null };
   // the buttons work the moment they're drawn; what they need loads in the background
   const ctxP = Promise.all([servicePrices(),
     propertyId ? sb.rpc("property_valuation", { p_property: propertyId }) : Promise.resolve({ data: null }),
@@ -5402,7 +5448,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
     .then(([svc, avmR, pipeR, lastR]) => {
       const prices = {}; for (const [k, v] of Object.entries(svc || {})) prices[k] = v && v.my_price;
       const avm = avmR && avmR.data, last = lastR && lastR.data;
-      if (last && last.length) { renderAnalysis(box, last[0].result, last[0].created_at); run.textContent = "Run AI analysis again"; }
+      if (last && last.length) { renderAnalysis(box, last[0].result, last[0].created_at, act); run.textContent = "Run AI analysis again"; }
       return { propertyId, prices, traced: !!(pipeR && pipeR.data && pipeR.data.traced_at),
         wholesale: !!wholesaleOf(pipeR && pipeR.data && pipeR.data.lead),
         freshValue: !!(avm && avm.at && (Date.now() - Date.parse(avm.at)) < 30 * 864e5) };
@@ -5440,11 +5486,22 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
         msg.textContent = [r ? await errOf(r) : "The analysis didn't run."].concat(notes).join(" \u00b7 "); return; }
       aiFlash = ["Done." + (r.data.price != null ? " AI charged $" + Number(r.data.price).toFixed(2) + "." : "")].concat(notes).join(" ");
       if (propertyId && pp) { renderPipePanel(propertyId, pp); renderDealPanel(leadId, propertyId, dp, pp); }
-      else { msg.textContent = aiFlash; aiFlash = ""; renderAnalysis(box, r.data.result, r.data.at); }
+      else { msg.textContent = aiFlash; aiFlash = ""; renderAnalysis(box, r.data.result, r.data.at, act); }
     } catch (e) {
       msg.className = "msg err"; msg.style.marginTop = "0";
       msg.textContent = "Couldn't reach BAP to run the analysis. Check your connection and try again.";
     } finally { run.disabled = all.disabled = false; }
+  };
+  const getValue = async (b) => {
+    const ctx = await ctxP;
+    const p = ctx.prices && Number(ctx.prices.valuation) > 0 ? Number(ctx.prices.valuation) : 0;
+    if (p && !confirm("Get value, rent and comps ($" + p.toFixed(2) + ")?")) return;
+    b.textContent = "Getting value & comps\u2026";
+    const v = await sb.functions.invoke("valuation", { body: { property_id: propertyId } });
+    if (v.error) { msg.className = "msg err"; msg.style.marginTop = "0"; msg.textContent = "Value: " + await errOf(v); b.textContent = "Get value & comps"; return; }
+    aiFlash = "Value and comps are in. Run AI analysis again to use them.";
+    if (pp) { renderPipePanel(propertyId, pp); renderDealPanel(leadId, propertyId, dp, pp); }
+    else { msg.textContent = aiFlash; aiFlash = ""; b.textContent = "Got value & comps"; }
   };
   run.onclick = () => go("ai");
   all.onclick = () => go("all");

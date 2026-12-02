@@ -43,5 +43,5 @@ test("the lead page, Value & rent and the AI analysis use them", () => {
   assert.match(html, /fact\("Zoning", zoningLine\(p\)\)/);
   assert.match(html, /kfAdd\(lotShort\(p\)\)/);
   assert.match(slice('dp.append(el("h3", { text: "Value & rent" }));', "const vbox"), /landPerSqft\(window\.__prop\)/);
-  assert.match(slice("function renderAnalysis(box, a, at) {", "box.append(dl);"), /if \(r\.lot\) row\("Lot"/);
+  assert.match(slice("function renderAnalysis(box, a, at, act) {", "box.append(dl);"), /if \(r\.lot\) row\("Lot"/);
 });
