@@ -554,6 +554,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="panel hidden" id="dialPanel" style="margin-bottom:10px"></div>
   <div class="stages" id="pStages"></div>
   <div class="panel hidden" id="pBulk" role="region" aria-label="Selected leads"></div>
+  <div class="panel hidden" id="pWork" role="region" aria-label="Work the selected leads"></div>
   <div class="table-wrap">
     <table>
       <thead><tr><th class="selcell"><input type="checkbox" id="pAll" aria-label="Select all shown leads"></th><th>Follow-up</th><th>Property</th><th>Owner</th><th>Stage</th><th>Signals</th><th>Auction</th><th class="num">Phones</th><th>Last note</th></tr></thead>
@@ -1987,10 +1988,11 @@ function openGuide() {
     ["BAP score", "0 to 100. Higher means more signs the owner may want to sell (auction soon, taxes owed, absentee, inherited, long ownership)."],
     ["Nationwide leads", "For areas BAP's free county data doesn't cover yet. Pulls pre-foreclosure, auction, probate, tax lien and vacant homes for any US county. Each property you save uses one nationwide lead from your plan."],
     ["Draw area", "Outline a neighborhood on the map; the count and list then show only leads inside it."],
-    ["AI deal analysis", "Open a lead, tap Add to pipeline, then Run AI analysis. It reviews what BAP already has (no skip trace, no paid lookups) and writes a one-screen deal summary. Work this lead runs every step at once: value and comps, owner phones, then the summary."],
+    ["AI deal analysis", "Open a lead, tap Add to pipeline, then Run AI analysis. It reviews what BAP already has (no skip trace, no paid lookups) and writes a one-screen deal summary. Research this lead runs every research step at once: value and comps, owner phones, then the summary."],
     ["Value & comps", "As-is value, rent and nearby comparable homes with beds, baths, year and size. Re-opening within 30 days is free."],
     ["Offer and your assignment fee", "Max offer = ARV × rule % − repairs − your assignment fee. Your fee is the profit you keep when you assign the contract to a cash buyer. Press Save offer to keep the numbers."],
-    ["Mail the owner", "Inside a pipeline lead, Mail owner sends a printed postcard or letter to the owner's mailing address with your number on it. Preview is free."],
+    ["Work this lead", "Open a lead and tap Work this lead, or tick leads on the Pipeline page (Select all picks every one shown) and tap Work these leads. Tick how to reach the owners: letter, postcard, email from your own email app, texts, the auto dialer, skip trace and research, or All. The price of each and the total show first; nothing runs until you press Run and say yes."],
+    ["Mail the owner", "On a lead in your pipeline, Mail the owner sends one letter or postcard to the owner's mailing address, with your number on it. Preview is free; nothing mails until you press Mail it. Letters drafted for you show there too, ready to read and mail."],
     ["What costs money", "Prices show on each button. Opening leads, filters, the map, previews and saved estimates are free."]];
   const dl = el("dl", { class: "guide" }); for (const [k, v] of g) dl.append(el("dt", { text: k }), el("dd", { text: v }));
   const box = $("detail"); box.textContent = ""; box.append(el("h2", { text: "How BAP works" }), dl);
@@ -3627,11 +3629,17 @@ function stageButtons() {
   }
 }
 const when = (ts) => ts ? new Date(ts).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
-function updateBulk() {
+// keepWork: the Work these leads panel stays open (after it runs); any other change of selection closes it, since it's priced for the old one
+function updateBulk(keepWork) {
   const box = $("pBulk"), n = pSel.size;
-  box.classList.toggle("hidden", n === 0); box.textContent = "";
+  if (!keepWork && $("pWork")) { $("pWork").textContent = ""; $("pWork").classList.add("hidden"); }
+  // always shown when there are leads: phones have no table header, so this is where Select all lives
+  box.classList.toggle("hidden", !pShown.length); box.textContent = "";
   const all = $("pAll"); if (all) { all.checked = n > 0 && n === pShown.length; all.indeterminate = n > 0 && n < pShown.length; }
-  if (!n) return;
+  const selAll = el("button", { class: "link", type: "button", text: "Select all " + pShown.length });
+  selAll.onclick = () => { for (const r of pShown) { pSel.add(r.lead_id); const b = pBoxes.get(r.lead_id); if (b) b.checked = true; } updateBulk(); };
+  if (!n) { if (pShown.length) box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, selAll,
+    el("span", { class: "sub", text: "or tick leads to work them, move them or call them together." }))); return; }
   const sel = el("select", { "aria-label": "Move selected leads to a stage" }, el("option", { value: "", text: "Move to…" }),
     ...Object.entries(STAGES).map(([v, t]) => el("option", { value: v, text: t })));
   const move = el("button", { class: "small", type: "button", text: "Move" });
@@ -3654,14 +3662,18 @@ function updateBulk() {
   };
   call.onclick = () => openListDialer({ leadIds: [...pSel] });
   clear.onclick = () => { pSel.clear(); pBoxes.forEach((b) => { b.checked = false; }); updateBulk(); };
-  const selAll = el("button", { class: "link", type: "button", text: "Select all " + pShown.length });   // phones have no table header, so no select-all box
-  selAll.onclick = () => { for (const r of pShown) { pSel.add(r.lead_id); const b = pBoxes.get(r.lead_id); if (b) b.checked = true; } updateBulk(); };
-  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), sel, move, call, clear, msg));
+  // Work these leads: the same blitz menu as one lead's Work this lead, for every checked lead at once
+  const work = el("button", { class: "small primary", type: "button", text: "Work " + (n === 1 ? "this lead" : "these " + n + " leads") });
+  work.onclick = () => {
+    const rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, property_id: r.property_id, label: r.address_line }));
+    openBlitz($("pWork"), rows, { hideOnClose: true });
+  };
+  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, sel, move, call, clear, msg));
 }
 async function loadPipeline() {
   stageButtons();
   $("pCount").textContent = "Loading…";
-  pSel.clear(); pBoxes.clear(); updateBulk();
+  pSel.clear(); pBoxes.clear(); pShown = []; updateBulk();
   const inActive = pStage === "active" || pStage === "overdue" || pStage === "auction" || ACTIVE.includes(pStage);
   // one load of every active stage serves the filters and the chip counts; Dead and Closed load on their own
   const [lr, fr] = await Promise.all([
@@ -3712,6 +3724,7 @@ async function loadPipeline() {
     tr.onkeydown = (e) => { if (e.key === "Enter" && e.target === tr) openDetail(r.property_id); };
     tb.append(tr);
   }
+  updateBulk();   // the Select all bar, now that the shown leads are known
 }
 $("pAll").onchange = (e) => {
   const on = e.target.checked;
@@ -3725,18 +3738,35 @@ async function renderPipePanel(propertyId, pp) {
   if (error) { pp.append(el("p", { class: "msg err", text: error.message })); return; }
   if (!data) {
     pp.append(el("h3", { text: "Not in your pipeline yet" }));
-    const add = el("button", { class: "primary", type: "button", text: "Add to pipeline" });
-    add.onclick = async () => {
-      add.disabled = true; add.textContent = "Adding…";
+    // Work this lead: one tap adds it to the pipeline and opens the blitz menu (nothing runs until Run and a yes)
+    const work = el("button", { class: "primary", type: "button", text: "Work this lead" });
+    const add = el("button", { class: "ghost", type: "button", text: "Add to pipeline" });
+    const addIt = async (b, label, letter) => {
+      if (work.disabled) return;
+      work.disabled = add.disabled = true; b.textContent = "Adding…";
       const r = await sb.rpc("add_to_pipeline", { p_property: propertyId });
-      if (r.error) { add.disabled = false; add.textContent = "Add to pipeline"; pp.append(el("p", { class: "msg err", text: r.error.message })); return; }
+      if (r.error) { work.disabled = add.disabled = false; b.textContent = label; pp.append(el("p", { class: "msg err", text: r.error.message })); return; }
+      if (letter) blitzFocus = propertyId;
       renderPipePanel(propertyId, pp);
       if (!$("pipe").classList.contains("hidden")) loadPipeline();
     };
-    pp.append(add); return;
+    work.onclick = () => addIt(work, "Work this lead", true);
+    add.onclick = () => addIt(add, "Add to pipeline", false);
+    pp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Work this lead adds it to your pipeline and lets you pick how to reach the owner: mail, email, texts, calls and more, with the price of each. Nothing runs until you press Run." }),
+      el("div", { class: "row2" }, work, add)); return;
   }
   const L = data.lead;
   pp.append(el("h3", { text: "In your pipeline" }));
+  // Work this lead: the blitz menu for this one lead (a wholesaler's deal is worked through the wholesaler, so it has none)
+  if (!wholesaleOf(L)) {
+    const bz = el("div", { class: "panel", style: "margin:6px 0 10px" });
+    const wb = el("button", { class: "primary small", type: "button", text: "Work this lead" });
+    const one = [{ lead_id: L.id, property_id: propertyId }];
+    wb.onclick = () => openBlitz(bz, one, { hideOnClose: true });
+    bz.classList.add("hidden");
+    pp.append(el("div", { class: "row2", style: "margin:0 0 6px" }, wb, el("span", { class: "sub", text: "Mail, email, texts, calls and more, priced before anything runs." })), bz);
+    if (blitzFocus === propertyId) { blitzFocus = null; openBlitz(bz, one, { hideOnClose: true }); }
+  }
   const li = L.listing || (L.source === "wholesaler" ? { company: String(L.source_detail || "").replace(/^Wholesaler:?\s*/i, ""), price: L.asking_price, arv: L.stated_arv } : null);
   if (li) {
     const who = [li.contact_name, li.contact_phone, li.contact_email].filter(Boolean).join(" · ");
@@ -4912,9 +4942,320 @@ async function loadVault() {
 
 /* ---------- à la carte services + AI deal analysis ---------- */
 let svcCache = null;
+let blitzFocus = null;   // property whose lead was just added with Work this lead: its blitz menu opens on the lead
+const LETTER_STATE = { held: "drafted, waiting for you to mail it", queued: "approved, it mails within a business day", sending: "being mailed now",
+  sent: "mailed", practice: "not mailed (practice)", blocked: "not mailed", failed: "didn't mail" };
+// A drafted letter on this lead (mail_outbox row with its own text): read it, and mail it with one press (migration 109)
+function draftLetterRow(d, setup) {
+  const when = (t) => t ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "";
+  const line = el("div", { text: "Letter to " + (d.to_name || "the owner") + ": " + (LETTER_STATE[d.status] || d.status) +
+    (d.status === "sent" && d.processed_at ? " " + when(d.processed_at) : "") + (d.status !== "held" && d.status !== "sent" && d.reason ? " (" + d.reason + ")" : "") });
+  const to = el("div", { class: "sub", text: "To: " + (d.to_name || "") + ", " + (d.to_address || "no address") });
+  const read = el("button", { class: "ghost small", type: "button", text: "Read it" });
+  read.onclick = () => { setup.textContent = "";
+    const fr = el("iframe", { sandbox: "", title: "Letter to " + (d.to_name || "the owner"), style: "width:100%;height:60vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff;margin-top:8px" });
+    fr.srcdoc = d.body_html || ""; setup.append(fr); fr.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  const btns = el("div", { class: "row2", style: "margin-top:6px" }, read);
+  const box = el("div", { class: "note", style: "margin:4px 0 10px" }, line, to, btns);
+  if (d.status === "held") {
+    const mail = el("button", { class: "primary small", type: "button", text: "Mail it" });
+    const m = el("span", { class: "sub", role: "status" });
+    mail.onclick = async () => {
+      if (mail.disabled) return;
+      if (!confirm("Mail this letter First Class to " + (d.to_name || "the owner") + ", " + (d.to_address || "") + "?\n\nIt prints and mails within a business day.")) return;
+      mail.disabled = true; m.textContent = "Approving…";
+      const r = await sb.rpc("mail_letter_approve", { p_id: d.id });
+      if (r.error) { mail.disabled = false; m.textContent = r.error.message; return; }
+      d.status = r.data && r.data.status || "queued";
+      line.textContent = "Letter to " + (d.to_name || "the owner") + ": " + (LETTER_STATE[d.status] || d.status);
+      mail.remove(); m.textContent = "";
+    };
+    btns.append(mail, m);
+  }
+  return box;
+}
+// the return address and phone printed on every piece: mailing is ready once these are saved and practice mode is off
+const mailReady = (m) => !!(m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name);
+// free preview of BAP's standard piece for one owner, in a new window (or right here when pop-ups are blocked)
+async function previewPiece(propertyId, pieceVal, msg, setup) {
+  msg.textContent = "Building preview…";
+  // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
+  const w = window.open("", "_blank");
+  if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
+  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal } });
+  if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
+  const miss = (r.data.missing || []);
+  msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
+    miss.length ? "Add your " + miss.join(" and ") + " (press Mail it, or fill in My business) so they print on the card." : ""].filter(Boolean).join(" ");
+  const html = r.data.front + "<hr>" + r.data.back;
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+  else {   // pop-ups blocked: show it right here instead
+    setup.textContent = ""; const fr = el("iframe", { style: "width:100%;height:70vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff;margin-top:8px" });
+    setup.append(fr); fr.srcdoc = html; fr.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+// first time: collect the return address and the phone number printed on the piece (never default to BAP's own), then after(saved)
+function mailSetupForm(setup, msg, mo, pieceVal, after) {
+  setup.textContent = "";
+  const box = {};
+  const f = (k, label, val, ph) => el("label", {}, label, box[k] = el("input", { value: val || "", placeholder: ph || "" }));
+  const m = mo || {}; const b = bizCache || {};
+  // prefill from My business so nobody types their name and number twice
+  const ad = String(b.address || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const zipSt = ad.length >= 3 ? (ad[ad.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})/) || []) : [];
+  const pre = { name: m.return_name || b.signer_name, phone: m.callback_phone || b.phone,
+    line1: m.return_line1 || (ad.length >= 3 ? ad[0] : ""), city: m.return_city || (ad.length >= 3 ? ad[ad.length - 2] : ""),
+    state: m.return_state || zipSt[1] || "", zip: m.return_zip || zipSt[2] || "" };
+  setup.append(el("p", { class: "note", text: "One-time setup: this goes on every piece you mail." }),
+    el("div", { class: "grid4" }, f("name", "Your name (signs the card)", pre.name), f("phone", "Call/text number on the card", pre.phone, "(555) 555-5555"),
+      f("line1", "Return street address", pre.line1), f("city", "City", pre.city), f("state", "State", pre.state, "TX"), f("zip", "ZIP", pre.zip)));
+  const ok = el("button", { class: "primary small", type: "button", text: "Save and mail it" });
+  setup.append(ok);
+  msg.textContent = "Fill in the setup below first.";
+  setup.scrollIntoView({ behavior: "smooth", block: "start" });
+  ok.onclick = async () => {
+    const v = (k) => box[k].value.trim();
+    if (!v("name") || !v("phone") || !v("line1") || !v("city") || !v("state") || !v("zip")) { msg.textContent = "Fill in every box first."; return; }
+    const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single();
+    const r = await sb.from("org_mailing").upsert({ org_id: mem.org_id, enabled: true, practice_mode: false, return_name: v("name"), callback_phone: v("phone"),
+      return_line1: v("line1"), return_city: v("city"), return_state: v("state").toUpperCase(), return_zip: v("zip"), default_piece: pieceVal }).select().single();
+    if (r.error) { msg.textContent = /row-level|policy/i.test(r.error.message) ? "Only your team's owner or admin can set up mail." : "Couldn't save: " + r.error.message; return; }
+    setup.textContent = ""; await after(Object.assign(m, r.data));
+  };
+}
+/* ---------- Work this lead: the blitz menu, for one lead or every checked lead ---------- */
+// Every outreach service BAP has, à la carte or All (Dec 2 2026: "they check a box and say how they want to blitz this property").
+// Prices and a total show before anything runs, and nothing runs, mails, texts or calls until the member presses Run and says yes.
+// Steps run in order: research, then the skip trace (phones and emails), then mail and texts, and last the email and calling
+// hand-offs, which use what the skip trace found. A service BAP has no provider for shows why and can't be ticked.
+const BLITZ = [
+  { key: "valuation", group: "Research", label: "Value, rent & comps", svc: "valuation", each: "lead", note: "Free if pulled in the last 30 days." },
+  { key: "ai", group: "Research", label: "AI deal summary", svc: "ai_analysis", each: "lead", note: "Uses what BAP has; no paid record lookups." },
+  { key: "skiptrace", group: "Find the owner", label: "Skip trace: owner phones and emails", svc: "skiptrace", each: "lead", note: "Your plan's skip traces are used first. Charged only when found." },
+  { key: "letter", group: "Mail", label: "Letter", svc: "mail_letter", each: "piece", note: "A letter drafted for you mails instead of BAP's standard one." },
+  { key: "postcard", group: "Mail", label: "Postcard", svc: "mail_postcard_6x9", each: "piece", note: "" },
+  { key: "email", group: "Reach out", label: "Email from your own email app", svc: null, each: "lead", note: "Free. Opens your email app with the owners' emails in BCC; you press send." },
+  { key: "text", group: "Reach out", label: "Text from your BAP number", svc: "sms_text", each: "text", note: "Only to phones with permission to text on file. Texting skip-traced numbers without it breaks the TCPA, so BAP locks them." },
+  { key: "dial", group: "Reach out", label: "Auto dialer (Call my list)", svc: "dial", each: "dial", note: "You talk; BAP dials each number in turn. Plus answered minutes." },
+  { key: "ai_call", group: "Reach out", label: "AI calling", off: "Not available yet: BAP has no AI calling provider, and AI-voice calls to an owner's phone need their written permission first (FCC, 2024)." },
+  { key: "call_team", group: "Reach out", label: "Calling team", off: "Not available yet: no calling partner is signed up." },
+];
+// what each picked service would do and cost, from what BAP knows about each lead (pure: the tests run it)
+function blitzPlan(facts, picks, prices, postcardSvc) {
+  const out = []; let total = 0;
+  const price = (k) => prices && prices[k] != null && isFinite(Number(prices[k])) ? Number(prices[k]) : 0;
+  for (const s of BLITZ) {
+    if (s.off || !picks.has(s.key)) continue;
+    const go = [], skip = [];
+    for (const f of facts) {
+      const why = s.key === "valuation" || s.key === "ai" ? ""
+        : f.ws ? "a wholesaler has this owner under contract"
+        : s.key === "skiptrace" ? (f.phones > 0 ? "phones already on file" : "")
+        : s.key === "letter" || s.key === "postcard" ? (f.dnm ? "marked do-not-mail" : (s.key === "letter" ? f.mailed.has("letter") : f.mailed.has("postcard")) ? "already mailed one"
+          : s.key === "letter" && f.held ? "" : !f.mailAddr ? "no mailing address on file" : "")
+        : s.key === "email" ? (f.emails.length || picks.has("skiptrace") ? "" : "no email on file")
+        : s.key === "text" ? (f.textable ? "" : f.phones ? "no permission to text on file" : "no phone with permission to text")
+        : s.key === "dial" ? (f.phones || picks.has("skiptrace") ? "" : "no phone on file") : "";
+      (why ? skip : go).push(why ? { f, why } : f);
+    }
+    const svc = s.key === "postcard" ? "mail_" + (postcardSvc || "postcard_6x9") : s.svc;
+    const each = svc ? price(svc) : 0, cost = Math.round(go.length * each * 100) / 100;
+    total += cost;
+    out.push({ key: s.key, label: s.label, go, skip, each, cost });
+  }
+  return { rows: out, total: Math.round(total * 100) / 100 };
+}
+const usd = (n) => "$" + Number(n || 0).toFixed(2);
+// reads in chunks, so a long list of ids never makes an over-long request
+async function readIn(table, cols, col, ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 80) {
+    const r = await sb.from(table).select(cols).in(col, ids.slice(i, i + 80));
+    if (r.error) throw r.error;
+    out.push(...(r.data || []));
+  }
+  return out;
+}
+// what BAP knows about each lead that decides what the blitz can do for it
+async function blitzFacts(rows) {
+  const lids = rows.map((r) => r.lead_id), pids = rows.map((r) => r.property_id);
+  const [leads, props, outs, contacts] = await Promise.all([
+    readIn("leads", "id, property_id, source, do_not_mail, market_deal_id", "id", lids),
+    readIn("properties", "id, address_line, owner_name, owner_mail_addr", "id", pids),
+    readIn("mail_outbox", "id, property_id, piece, status, to_name, to_address, body_html", "property_id", pids),
+    readIn("contacts", "id, lead_id, litigator, deceased", "lead_id", lids)]);
+  const points = contacts.length ? await readIn("contact_points", "id, contact_id, kind, value, opted_out_at", "contact_id", contacts.map((c) => c.id)) : [];
+  const phoneIds = points.filter((p) => p.kind === "phone").map((p) => p.id);
+  const consents = phoneIds.length ? await readIn("consents", "contact_point_id, kind, revoked_at", "contact_point_id", phoneIds) : [];
+  const dealIds = leads.map((l) => l.market_deal_id).filter(Boolean);
+  const deals = dealIds.length ? await readIn("market_deals", "id, source_kind", "id", dealIds) : [];
+  const wsDeal = new Set(deals.filter((d) => d.source_kind === "wholesaler").map((d) => d.id));
+  const okText = new Set(consents.filter((k) => k.kind === "sms" && !k.revoked_at).map((k) => k.contact_point_id));
+  return rows.map((r) => {
+    const L = leads.find((x) => x.id === r.lead_id) || {}, p = props.find((x) => x.id === r.property_id) || {};
+    const cs = contacts.filter((c) => c.lead_id === r.lead_id), pts = points.filter((x) => cs.some((c) => c.id === x.contact_id));
+    const phones = pts.filter((x) => x.kind === "phone");
+    const textable = phones.some((x) => !x.opted_out_at && okText.has(x.id) && !cs.some((c) => c.id === x.contact_id && (c.litigator || c.deceased)));
+    const mine = outs.filter((o) => o.property_id === r.property_id);
+    const mailed = new Set(mine.filter((o) => o.status !== "failed" && o.status !== "held").map((o) => String(o.piece || "").startsWith("postcard") ? "postcard" : o.piece));
+    return { lead_id: r.lead_id, property_id: r.property_id, label: p.address_line || r.label || "this lead", owner: p.owner_name || "",
+      ws: L.source === "wholesaler" || wsDeal.has(L.market_deal_id), dnm: !!L.do_not_mail, mailAddr: String(p.owner_mail_addr || "").trim(),
+      held: mine.find((o) => o.status === "held" && o.body_html) || null, mailed, phones: phones.length, textable,
+      emails: pts.filter((x) => x.kind === "email" && !x.opted_out_at).map((x) => x.value).filter(Boolean) };
+  });
+}
+// the email the member sends from their own app: their name, number and return address, and a way to opt out (CAN-SPAM)
+function blitzEmailBody(mo, b, where) {
+  mo = mo || {}; b = b || {};
+  const name = mo.return_name || b.signer_name || "", phone = mo.callback_phone || b.phone || "";
+  const addr = mo.return_line1 ? [mo.return_line1, mo.return_line2, mo.return_city, [mo.return_state, mo.return_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") : (b.address || "");
+  return "Hi,\n\nI'm a local buyer and I'd like to make you a cash offer on your property" + (where ? " at " + where : "") + ". I buy as-is, " +
+    "you pick the closing date, and there are no agent fees.\n\nIf you'd consider selling, reply here" + (phone ? " or call or text me at " + phone : "") + ".\n\n" +
+    [name, b.business_name, addr].filter(Boolean).join("\n") + "\n\nIf you'd rather not hear from me, reply \"remove\" and I won't email you again.";
+}
+async function openBlitz(host, rows, opts) {
+  opts = opts || {};
+  host.textContent = ""; host.classList.remove("hidden");
+  const n = rows.length, many = n > 1;
+  const close = el("button", { class: "link", type: "button", text: "Close" });
+  close.onclick = () => { host.textContent = ""; if (opts.hideOnClose) host.classList.add("hidden"); };
+  const status = el("p", { class: "sub", role: "status", text: "Checking what BAP has for " + (many ? "these " + n + " leads" : "this lead") + "…" });
+  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" },
+    el("h3", { style: "margin:0", text: many ? "Work these " + n + " leads" : "Work this lead" }), close), status);
+  if (host.scrollIntoView) host.scrollIntoView({ behavior: "smooth", block: "start" });
+  let facts, svc, mo;
+  try {
+    [facts, svc, mo] = await Promise.all([blitzFacts(rows), servicePrices(), sb.from("org_mailing").select("*").maybeSingle().then((r) => r.data)]);
+    try { await biz(); } catch (e) { /* the email signature is best effort */ }
+  } catch (e) { status.textContent = "Couldn't check these leads just now: " + (e.message || e); return; }
+  const prices = {}; for (const [k, v] of Object.entries(svc || {})) prices[k] = v && v.my_price;
+  const picks = new Set();
+  const size = el("select", { "aria-label": "Postcard size" }, el("option", { value: "postcard_6x9", text: "6x9 handwritten style" }), el("option", { value: "postcard_4x6", text: "4x6" }));
+  const boxes = new Map(), lines = new Map();
+  const allBox = el("input", { type: "checkbox" });
+  const list = el("div", { class: "blitz" });
+  let group = "";
+  for (const s of BLITZ) {
+    if (s.group !== group) { group = s.group; list.append(el("div", { class: "sub", style: "margin:10px 0 2px;font-weight:600", text: group })); }
+    const cb = el("input", { type: "checkbox" }); boxes.set(s.key, cb);
+    const line = el("div", { class: "sub", text: s.off || s.note }); lines.set(s.key, line);
+    if (s.off) { cb.disabled = true; }
+    cb.onchange = () => { if (cb.checked) picks.add(s.key); else picks.delete(s.key); refresh(); };
+    list.append(el("label", { class: "check", style: "display:block;margin:4px 0" + (s.off ? ";opacity:.6" : "") }, cb, " ", el("b", { text: s.label }),
+      s.key === "postcard" ? el("span", {}, " ", size) : null, line));
+  }
+  allBox.onchange = () => { for (const s of BLITZ) if (!s.off) { boxes.get(s.key).checked = allBox.checked; if (allBox.checked) picks.add(s.key); else picks.delete(s.key); } refresh(); };
+  size.onchange = () => refresh();
+  const total = el("p", { style: "margin:10px 0 4px;font-weight:600" });
+  const run = el("button", { class: "primary", type: "button", text: "Run" });
+  const msg = el("p", { class: "sub", role: "status" }), setup = el("div"), after = el("div");
+  const skippedBox = el("div", { class: "sub" });
+  status.textContent = many ? "Pick what to do for all " + n + " leads, or All. Prices show before anything runs." : "Pick what to do, or All. Prices show before anything runs.";
+  host.append(el("label", { class: "check", style: "display:block;margin:8px 0" }, allBox, " ", el("b", { text: "All" })), list, total, skippedBox,
+    el("div", { class: "row2" }, run), msg, setup, after);
+  let plan = blitzPlan(facts, picks, prices, size.value);
+  function refresh() {
+    plan = blitzPlan(facts, picks, prices, size.value);
+    allBox.checked = BLITZ.every((s) => s.off || picks.has(s.key));
+    for (const s of BLITZ) {
+      if (s.off) continue;
+      const p = plan.rows.find((x) => x.key === s.key), svcKey = s.key === "postcard" ? "mail_" + size.value : s.svc;
+      const each = svcKey && prices[svcKey] != null ? usd(prices[svcKey]) + " each" : s.svc ? "" : "Free";
+      lines.get(s.key).textContent = [each, p ? p.go.length + " of " + n + (p.cost ? " = " + usd(p.cost) : "") : "", s.note].filter(Boolean).join(" · ");
+    }
+    total.textContent = picks.size ? "Total for " + n + " lead" + (many ? "s" : "") + ": about " + usd(plan.total) + (picks.has("dial") ? " plus answered call minutes" : "") : "Nothing picked yet.";
+    skippedBox.textContent = "";
+    for (const p of plan.rows) if (p.skip.length) skippedBox.append(el("div", { text: p.label + " skips " + p.skip.length + ": " +
+      p.skip.slice(0, 4).map((x) => x.f.label + " (" + x.why + ")").join(", ") + (p.skip.length > 4 ? " and " + (p.skip.length - 4) + " more" : "") }));
+    run.disabled = !plan.rows.some((p) => p.go.length);
+    run.textContent = plan.rows.length ? "Run " + plan.rows.filter((p) => p.go.length).length + " service" + (plan.rows.filter((p) => p.go.length).length === 1 ? "" : "s") + " · about " + usd(plan.total) : "Run";
+  }
+  refresh();
+  run.onclick = () => {
+    if (run.disabled) return;
+    const doing = plan.rows.filter((p) => p.go.length);
+    const ask = "Run these for " + n + " lead" + (many ? "s" : "") + "?\n\n" + doing.map((p) => "• " + p.label + ": " + p.go.length + (p.each ? " × " + usd(p.each) + " = " + usd(p.cost) : "")).join("\n") +
+      "\n\nAbout " + usd(plan.total) + " in all" + (picks.has("dial") ? ", plus answered call minutes" : "") + ". Mail prints within a business day and texts go out within minutes." +
+      (picks.has("email") || picks.has("dial") ? " Email and calling open for you at the end." : "");
+    if (!confirm(ask)) return;
+    const mailing = doing.some((p) => p.key === "letter" || p.key === "postcard");
+    if (mailing && !mailReady(mo)) { mailSetupForm(setup, msg, mo, picks.has("letter") ? "letter" : size.value, async (m2) => { mo = m2; await go(); }); return; }
+    go();
+  };
+  const go = async () => {
+    run.disabled = true; for (const cb of boxes.values()) cb.disabled = true; allBox.disabled = size.disabled = true;
+    const res = await blitzRun(facts, plan, { size: size.value, say: (t) => { msg.textContent = t; } });
+    msg.textContent = "";
+    after.append(el("p", { style: "font-weight:600;margin:8px 0 4px", text: "Done." }), ...res.lines.map((t) => el("div", { class: "sub", text: t })));
+    // email and calling need the member: they open from a tap, with whatever the skip trace found
+    if (picks.has("email")) {
+      const emails = [...new Set(res.facts.filter((f) => !f.ws).flatMap((f) => f.emails))];
+      if (!emails.length) after.append(el("div", { class: "sub", text: "Email: no owner emails found." }));
+      for (let i = 0; i < emails.length; i += 40) {
+        const part = emails.slice(i, i + 40), k = Math.floor(i / 40) + 1, parts = Math.ceil(emails.length / 40);
+        const b = el("button", { class: "small primary", type: "button", text: "Open email to " + part.length + " owner" + (part.length === 1 ? "" : "s") + (parts > 1 ? " (" + k + " of " + parts + ")" : "") });
+        const where = !many ? res.facts[0].label : "";
+        b.onclick = () => openExternal("mailto:" + encodeURIComponent((bizCache || {}).email || "") + "?bcc=" + encodeURIComponent(part.join(",")) +
+          "&subject=" + encodeURIComponent(where ? "Your property at " + where : "Your property") + "&body=" + encodeURIComponent(blitzEmailBody(mo, bizCache, where)));
+        after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, el("span", { class: "sub", text: "Your email app opens; nothing sends until you press send there." })));
+      }
+    }
+    if (picks.has("dial")) {
+      const ids = res.facts.filter((f) => !f.ws && f.phones > 0).map((f) => f.lead_id);
+      if (!ids.length) after.append(el("div", { class: "sub", text: "Calls: no phone numbers found to call." }));
+      else {
+        const b = el("button", { class: "small primary", type: "button", text: "Start calling " + ids.length + " lead" + (ids.length === 1 ? "" : "s") });
+        b.onclick = () => { if ($("pipe").classList.contains("hidden")) setView("pipe"); openListDialer({ leadIds: ids }); };
+        after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, el("span", { class: "sub", text: "Opens Call my list on these leads. You start each session." })));
+      }
+    }
+    if (opts.onDone) opts.onDone();
+  };
+}
+// runs the plan in order and reports one line per service; reads the leads again after the skip trace
+async function blitzRun(facts, plan, o) {
+  const has = (k) => plan.rows.find((p) => p.key === k && p.go.length);
+  const lines = [], say = o.say || (() => {});
+  const errOf = async (r) => { let m = r.error.message; try { m = (await r.error.context.json()).error || m; } catch (e) { /* generic */ } return m; };
+  const each = async (k, label, fn) => {
+    const p = has(k); if (!p) return;
+    let ok = 0, bad = 0, why = "";
+    for (const f of p.go) { say(label + " " + (ok + bad + 1) + " of " + p.go.length + "…"); try { const r = await fn(f); if (r && r.error) { bad++; why = why || await errOf(r); } else ok++; } catch (e) { bad++; why = why || String(e.message || e); } }
+    lines.push(p.label + ": " + ok + " done" + (bad ? ", " + bad + " didn't (" + why + ")" : "") + ".");
+  };
+  await each("valuation", "Value and comps", (f) => sb.functions.invoke("valuation", { body: { property_id: f.property_id } }));
+  await each("skiptrace", "Skip trace", (f) => sb.functions.invoke("skiptrace", { body: { lead_id: f.lead_id, force: false } }));
+  if (has("skiptrace")) { try { facts = await blitzFacts(facts.map((f) => ({ lead_id: f.lead_id, property_id: f.property_id, label: f.label }))); } catch (e) { /* keep what we had */ } }
+  const mail = async (k, piece, template) => {
+    const p = has(k); if (!p) return;
+    say(k === "letter" ? "Adding letters to today's mail…" : "Adding postcards to today's mail…");
+    let ok = 0, bad = 0, why = "";
+    const drafted = k === "letter" ? p.go.filter((f) => f.held) : [];
+    for (const f of drafted) { const r = await sb.rpc("mail_letter_approve", { p_id: f.held.id }); if (r.error) { bad++; why = r.error.message; } else ok++; }
+    const std = p.go.filter((f) => !drafted.includes(f)).map((f) => f.property_id);
+    if (std.length) { const r = await sb.rpc("mail_queue", { p_property_ids: std, p_template: template, p_piece: piece });
+      if (r.error) { bad += std.length; why = r.error.message; } else { ok += r.data.queued || 0; bad += r.data.skipped || 0; why = why || (r.data.skipped ? "no readable address, do-not-mail, or already mailed" : ""); } }
+    lines.push(p.label + ": " + ok + " queued" + (drafted.length ? " (" + drafted.length + " drafted for you)" : "") + (bad ? ", " + bad + " not (" + why + ")" : "") + ". They print and mail within a business day.");
+  };
+  await mail("letter", "letter", "blitz_letter");
+  await mail("postcard", o.size || "postcard_6x9", "blitz_postcard");
+  await each("ai", "AI summary", (f) => sb.functions.invoke("ai-analysis", { body: { lead_id: f.lead_id, lookups: false } }));
+  // texts go only to phones with permission on file, read again after the skip trace; the server checks again before queuing
+  if (has("text")) {
+    const p = has("text"), go = facts.filter((f) => !f.ws && f.textable && p.go.some((g) => g.lead_id === f.lead_id));
+    let ok = 0, bad = 0, why = "";
+    for (const f of go) { say("Text " + (ok + bad + 1) + " of " + go.length + "…"); const r = await sb.rpc("queue_text", { p_lead: f.lead_id, p_body: null }); if (r.error) { bad++; why = why || r.error.message; } else ok++; }
+    const locked = facts.filter((f) => !f.ws && !f.textable).length;
+    lines.push(p.label + ": " + ok + " queued" + (bad ? ", " + bad + " not (" + why + ")" : "") + (locked ? ". " + locked + " lead" + (locked === 1 ? " has" : "s have") + " no phone with permission to text" : "") + ".");
+  }
+  return { facts, lines };
+}
 async function renderMailSection(leadId, propertyId, dp, ws) {
-  dp.append(el("h3", { text: "Mail the owner", style: "margin-top:16px" }));
+  const head = el("h3", { text: "Mail the owner", style: "margin-top:16px" });
+  dp.append(head);
   if (ws) { dp.append(el("p", { class: "sub", text: "Off for this deal: " + ws.company + " has the owner under contract. Mailing the owner goes around them; work it through " + ws.company + "." })); return; }
+  const draftsP = sb.from("mail_outbox").select("id, to_name, to_address, status, reason, body_html, created_at, processed_at")
+    .eq("property_id", propertyId).not("body_html", "is", null).order("created_at", { ascending: false });
   const svc = await servicePrices(); try { await biz(); } catch (e) { /* prefill is best effort */ }
   const pr = (k) => priceTag(svc[k]);
   const piece = el("select", {},
@@ -4925,27 +5266,13 @@ async function renderMailSection(leadId, propertyId, dp, ws) {
   const send = el("button", { class: "primary small", type: "button", text: "Mail it" });
   const msg = el("span", { class: "sub", role: "status" });
   const setup = el("div");
+  const { data: drafts } = await draftsP.then((r) => r, () => ({ data: [] }));
+  for (const d of drafts || []) dp.append(draftLetterRow(d, setup));
+  if (drafts && drafts.length) dp.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: "Or send BAP's standard piece:" }));
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
     el("label", {}, "What to send", piece), el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
   let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
-  const ready = (m) => m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name;
-  prev.onclick = async () => {
-    msg.textContent = "Building preview…";
-    // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
-    const w = window.open("", "_blank");
-    if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
-    const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: piece.value } });
-    if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
-    const miss = (r.data.missing || []);
-    msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
-      miss.length ? "Add your " + miss.join(" and ") + " (press Mail it, or fill in My business) so they print on the card." : ""].filter(Boolean).join(" ");
-    const html = r.data.front + "<hr>" + r.data.back;
-    if (w) { w.document.open(); w.document.write(html); w.document.close(); }
-    else {   // pop-ups blocked: show it right here instead
-      setup.textContent = ""; const fr = el("iframe", { style: "width:100%;height:70vh;border:1px solid var(--line);border-radius:var(--radius);background:#fff;margin-top:8px" });
-      setup.append(fr); fr.srcdoc = html; fr.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
+  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup);
   const doSend = async () => {
     send.disabled = true; msg.textContent = "Adding to today's mail…";
     const r = await sb.rpc("mail_queue", { p_property_ids: [propertyId], p_template: "cash_offer_1", p_piece: piece.value });
@@ -4955,33 +5282,8 @@ async function renderMailSection(leadId, propertyId, dp, ws) {
       "Not queued: this owner has no readable mailing address, is marked do-not-mail, or was already mailed this piece.";
   };
   send.onclick = () => {
-    if (ready(mo)) return doSend();
-    // first time: collect the return address and the phone number printed on the card (never default to BAP's own)
-    setup.textContent = "";
-    const f = (id, label, val, ph) => el("label", {}, label, el("input", { id, value: val || "", placeholder: ph || "" }));
-    const m = mo || {}; const b = bizCache || {};
-    // prefill from My business so nobody types their name and number twice
-    const ad = String(b.address || "").split(",").map((x) => x.trim()).filter(Boolean);
-    const zipSt = ad.length >= 3 ? (ad[ad.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})/) || []) : [];
-    const pre = { name: m.return_name || b.signer_name, phone: m.callback_phone || b.phone,
-      line1: m.return_line1 || (ad.length >= 3 ? ad[0] : ""), city: m.return_city || (ad.length >= 3 ? ad[ad.length - 2] : ""),
-      state: m.return_state || zipSt[1] || "", zip: m.return_zip || zipSt[2] || "" };
-    setup.append(el("p", { class: "note", text: "One-time setup: this goes on every piece you mail." }),
-      el("div", { class: "grid4" }, f("mrName", "Your name (signs the card)", pre.name), f("mrPhone", "Call/text number on the card", pre.phone, "(555) 555-5555"),
-        f("mrLine1", "Return street address", pre.line1), f("mrCity", "City", pre.city), f("mrState", "State", pre.state, "TX"), f("mrZip", "ZIP", pre.zip)));
-    const ok = el("button", { class: "primary small", type: "button", text: "Save and mail it" });
-    setup.append(ok);
-    msg.textContent = "Fill in the setup below first.";
-    setup.scrollIntoView({ behavior: "smooth", block: "start" });
-    ok.onclick = async () => {
-      const v = (id) => $(id).value.trim();
-      if (!v("mrName") || !v("mrPhone") || !v("mrLine1") || !v("mrCity") || !v("mrState") || !v("mrZip")) { msg.textContent = "Fill in every box first."; return; }
-      const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single();
-      const r = await sb.from("org_mailing").upsert({ org_id: mem.org_id, enabled: true, practice_mode: false, return_name: v("mrName"), callback_phone: v("mrPhone"),
-        return_line1: v("mrLine1"), return_city: v("mrCity"), return_state: v("mrState").toUpperCase(), return_zip: v("mrZip"), default_piece: piece.value }).select().single();
-      if (r.error) { msg.textContent = /row-level|policy/i.test(r.error.message) ? "Only your team's owner or admin can set up mail." : "Couldn't save: " + r.error.message; return; }
-      mo = Object.assign(m, r.data); setup.textContent = ""; await doSend();
-    };
+    if (mailReady(mo)) return doSend();
+    mailSetupForm(setup, msg, mo, piece.value, async (m2) => { mo = m2; await doSend(); });
   };
 }
 async function servicePrices() {
@@ -5473,7 +5775,7 @@ function renderAnalysis(box, a, at, act) {
     }
     const eq = r.equity;
     if (eq && eq.pct == null && act && act.work && /^Not looked up/.test(eq.source || ""))
-      row("Equity", el("span", {}, "Not looked up yet ", btn("Check the mortgage", () => act.work())), "Runs Work this lead: the mortgage record, owner phones and a fresh analysis. It shows the cost before anything runs.");
+      row("Equity", el("span", {}, "Not looked up yet ", btn("Check the mortgage", () => act.work())), "Runs Research this lead: the mortgage record, owner phones and a fresh analysis. It shows the cost before anything runs.");
     else if (eq) row("Equity", equityLine(eq));
     if (r.looked_up && r.looked_up.length) row("Looked up", r.looked_up.join(", "));
     if (!L && r.repairs) row("Repairs", rng(r.repairs), r.repairs.basis || "");
@@ -5570,10 +5872,10 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
   dp.append(el("h3", { text: "AI deal analysis" }));
   const box = el("div"); const msg = el("span", { class: "sub", role: "status", text: aiFlash }); aiFlash = "";
   const run = el("button", { class: "primary small", type: "button", text: "Run AI analysis" });
-  const all = el("button", { class: "ghost small", type: "button", text: "Work this lead (all steps)" });
+  const all = el("button", { class: "ghost small", type: "button", text: "Research this lead (all steps)" });
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Run AI analysis reviews this lead with the value, comps and owner info BAP already has: no skip trace, no paid lookups. " +
     "Both also grade the house's outside from aerial and street photos, included in the price. " +
-    "Work this lead does every step in one tap: value and comps, owner phones, then the AI summary. Skip trace and Get value & rent also have their own buttons." }),
+    "Research this lead does every research step in one tap: value and comps, owner phones, then the AI summary. To mail, email, text or call the owner, use Work this lead." }),
     el("div", { class: "row2" }, run, all, msg), box);
   // the analysis's own action buttons: "Check the mortgage" runs Work this lead; "Get value & comps" pulls comps
   const act = { work: () => go("all"), value: propertyId ? (b) => getValue(b) : null };
@@ -5601,7 +5903,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
       const steps = aiRunSteps(mode, ctx);
       const aiPrice = ctx.prices && Number(ctx.prices.ai_analysis) > 0 ? Number(ctx.prices.ai_analysis) : 0;
       const ask = mode === "all"
-        ? "Work this lead runs:\n\n\u2022 " + steps.map((s) => s.label).join("\n\u2022 ") + "\n\nSteps BAP already has are skipped and free. Continue?"
+        ? "Research this lead runs:\n\n\u2022 " + steps.map((s) => s.label).join("\n\u2022 ") + "\n\nSteps BAP already has are skipped and free. Continue?"
         : aiPrice ? "Run the AI deal analysis ($" + aiPrice.toFixed(2) + ")?\n\nIt uses what BAP already has for this lead. No skip trace and no paid lookups." : "";
       if (ask && !confirm(ask)) return;
       msg.className = "sub"; const notes = []; let r = null;
