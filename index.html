@@ -294,6 +294,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.tax_delinquent { background: var(--tax-bg); color: var(--tax); }
 .chip.tax_sale { background: var(--sale-bg); color: var(--sale); }
 .chip.tax_lien { background: var(--tax-bg); color: var(--tax); }
+.chip.unsafe_structure { background: var(--sale-bg); color: var(--sale); }
 .countdown { font-weight: 700; color: var(--sale); white-space: nowrap; }
 .countdown.later { color: var(--ink); font-weight: 600; }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
@@ -1082,6 +1083,7 @@ document.getElementById("authTitle")?.before(BAPInstall.button());
 const KINDS = {
   pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale", tax_delinquent: "Tax delinquent",
   tax_sale: "Tax sale", tax_lien: "Tax lien", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
+  unsafe_structure: "Unsafe / condemned building",
   other: "Unregistered rental", obituary_no_probate: "Owner deceased",
   owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
@@ -1761,7 +1763,7 @@ async function renderPublicDeal(slug) {
 
 /* ---------- map-first leads (PropStream / Zillow pattern) ---------- */
 const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf", tax_lien: "#be185d",
-  code_violation: "#2a78d6", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
+  code_violation: "#2a78d6", unsafe_structure: "#9a3412", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
 const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
@@ -1901,7 +1903,7 @@ function initMap() {
   if (leadMap) return;
   if (typeof maplibregl === "undefined") { $("mapCount").textContent = "Map couldn't load. Showing the list instead."; openList(); updateFacets(filters()); return; }
   const leg = $("mapLegend");
-  for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "tax_lien", "code_violation", "owner"])
+  for (const k of ["pre_foreclosure", "tax_delinquent", "tax_sale", "tax_lien", "unsafe_structure", "code_violation", "owner"])
     leg.append(el("span", {}, el("i", { style: "background:" + KIND_COLORS[k] }), k === "owner" ? "Owner signals" : KINDS[k]));
   leg.append(el("span", { title: "Placed at its zip code or city until the exact address is matched" },
     el("i", { style: "background:#fff;box-shadow:inset 0 0 0 2px #64748b" }), "Approximate spot"));
@@ -2904,6 +2906,8 @@ async function openDetail(id) {
     if (f.verify) row("Note", f.verify);
     row("Source", e.source);
     const ev = el("div", { class: "event" }, el("h3", { text: KINDS[e.kind] || e.kind }), dl);
+    if (e.kind === "unsafe_structure") ev.append(el("p", { class: "note", text: "The city has found this building unsafe, condemned it or ordered it repaired or torn down. "
+      + "Owners facing repair orders, court dates or demolition costs are often ready to sell. Check the city's case before you make an offer." }));
     if (e.kind === "tax_lien") ev.append(el("p", { class: "note", text: "A tax lien sale sells the unpaid tax, not the house. "
       + "The buyer is repaid with the interest or penalty the state sets when the owner pays, and can move to take the home only if it's never paid. "
       + "Check the county's rules before you bid." }));
@@ -3174,7 +3178,7 @@ async function alertsToggle(box, uid) {
 }
 // "Your counties": daily new-filing email and mail autopilot (BAP proposes houses, you approve). Counties are open to every member.
 // Needs database migration 079. If it isn't there yet, the panel stays hidden.
-const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_lien", "tax_delinquent", "probate", "obituary_no_probate", "vacant"];
+const WATCH_KINDS = ["pre_foreclosure", "foreclosure_sale", "tax_sale", "tax_lien", "tax_delinquent", "probate", "obituary_no_probate", "vacant", "unsafe_structure"];
 async function countiesPanel(uid) {
   const host = $("acctCounties"); if (!host) return;
   const { data: rows, error } = await sb.rpc("my_county_preview");
