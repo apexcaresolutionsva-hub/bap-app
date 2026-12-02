@@ -68,7 +68,7 @@ test("Work this lead runs value, skip trace, then the analysis with lookups on",
   const m = load();
   const dp = new FakeNode("div");
   await m.renderAiSection("lead1", dp, "p1", new FakeNode("div"));
-  await byText(dp, /^Work this lead/).onclick(); await flush();
+  await byText(dp, /^Research this lead/).onclick(); await flush();
   assert.deepEqual(m.calls.map((c) => c.name), ["valuation", "skiptrace", "ai-analysis"]);
   assert.deepEqual(m.calls[2].body, { lead_id: "lead1", lookups: true });
   assert.equal(m.confirms.length, 1);
@@ -100,7 +100,7 @@ test("the buttons have handlers the moment they're drawn, before the panel's dat
   const m = load({ hold });
   const dp = new FakeNode("div");
   await m.renderAiSection("lead1", dp, "p1", null);
-  const run = byText(dp, /^Run AI analysis/), all = byText(dp, /^Work this lead/);
+  const run = byText(dp, /^Run AI analysis/), all = byText(dp, /^Research this lead/);
   assert.equal(typeof run.onclick, "function");
   assert.equal(typeof all.onclick, "function");
   const p = run.onclick();
@@ -121,6 +121,6 @@ test("a failed analysis shows the server's reason as an error, and the buttons c
   assert.equal(msg.className, "msg err");
   assert.match(msg.textContent, /stop: max_tokens/);
   assert.equal(run.disabled, false);
-  assert.equal(byText(dp, /^Work this lead/).disabled, false);
+  assert.equal(byText(dp, /^Research this lead/).disabled, false);
   assert.equal(m.redraws.length, 0);
 });
