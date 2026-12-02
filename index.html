@@ -449,6 +449,9 @@ tbody tr:last-child td { border-bottom: 0; }
     <h2>Property type</h2>
     <p class="hint">Single family, duplexes, mobile homes and more. Types come from county and state property records; homes whose type isn't known yet stay in the list unless you untick the last box.</p>
     <div class="checks" id="fPtypes"></div>
+    <h2>Bedrooms</h2>
+    <p class="hint">For sober living, co-living, group homes and house hacking. Bedroom counts come from county records, which most counties outside Texas don't publish yet. For a bedroom search anywhere in the US, use Nationwide leads on the map.</p>
+    <select id="fBeds"><option value="">Any</option><option value="2">2+ bedrooms</option><option value="3">3+ bedrooms</option><option value="4">4+ bedrooms</option><option value="5">5+ bedrooms</option><option value="6">6+ bedrooms</option></select>
     <h2>Auction date</h2>
     <select id="fSale">
       <option value="">Any time</option><option value="14">Within 14 days</option>
@@ -1320,14 +1323,14 @@ function ptypeSel() {   // [] = any type; otherwise the picked types plus 'unkno
 }
 function filters() {
   return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: checked("fFlags"),
-    sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(),
+    sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(), beds: $("fBeds") ? (+$("fBeds").value || 0) : 0,
     area: (typeof drawArea !== "undefined" && drawArea) ? drawArea : null };
 }
 function applyFilters(f) {
   for (const [box, vals] of [["fCounties", f.counties], ["fKinds", f.kinds], ["fFlags", f.flags]])
     $(box).querySelectorAll("input").forEach((i) => { i.checked = (vals || []).includes(i.value); });
   if (window.renderCountyChips) renderCountyChips();
-  $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet;
+  $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet; if ($("fBeds")) $("fBeds").value = f.beds ? String(f.beds) : "";
   if ($("fPtypes")) { const pts = f.ptypes || []; $("fPtypes").querySelectorAll('input[data-f="ptype"]').forEach((i) => { i.checked = pts.includes(i.value); });
     if ($("fPtypeUnknown")) $("fPtypeUnknown").checked = !pts.length || pts.includes("unknown"); }
   if (typeof drawArea !== "undefined") { drawArea = f.area || null; drawing = null; redrawArea(); setDrawUi(); } $("fScore").value = f.score || 0; $("fScoreVal").textContent = f.score || 0;
@@ -1758,14 +1761,14 @@ const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", t
   code_violation: "#2a78d6", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
-const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
+const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
 function mapArgs(f) {
   const b = leadMap.getBounds();
   return { p_west: b.getWest(), p_south: b.getSouth(), p_east: b.getEast(), p_north: b.getNorth(), p_zoom: Math.round(leadMap.getZoom()),
     p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null,
     p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null, p_q: f.q || null,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null, p_area: drawArea ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
 }
 function shortMoney(v) { if (v == null) return ""; const n = Number(v); return n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1000) + "K"; }
 function mapFeatures(data) {
@@ -2671,7 +2674,7 @@ function rpcArgs(f, limit, offset) {
     ...(leadMap && mapReady && listOpen && !f.counties.length ? (({ p_west, p_south, p_east, p_north }) => ({ p_west, p_south, p_east, p_north }))(mapArgs(f)) : {}),
     ...(f.sort === "nearest" && leadMap && mapReady ? { p_sort: "score", ...(NEAREST_OK ? { p_sort: "nearest", p_cx: leadMap.getCenter().lng, p_cy: leadMap.getCenter().lat } : {}) } : {}),
     p_area: (typeof drawArea !== "undefined" && drawArea) ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
 }
 async function search() {
   const f = filters();
@@ -3432,6 +3435,9 @@ function openNational() {
     ...[["sfr", "Single family"], ["mf_small", "Duplex to fourplex (2-4 units)"], ["apartments", "Apartments (5+ units)"], ["condo", "Condo or townhome"],
         ["mobile", "Mobile or manufactured"], ["land", "Land or vacant lot"]].map(([v, t]) => el("option", { value: v, text: t })));
   { const fp = (filters().ptypes || []).filter((x) => x !== "unknown"); if (fp.length === 1 && [...ptype.options].some((o) => o.value === fp[0])) ptype.value = fp[0]; }
+  const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
+    ...[2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n + "+ bedrooms" })));
+  beds.value = String(filters().beds || 0);
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " properties" })));
   max.value = "50";
   const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
@@ -3441,15 +3447,15 @@ function openNational() {
   card.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Nationwide leads" }), close),
     el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. " +
       (where ? "Searching " + where.label + ". Zoom to a city or county, or type a 5-digit ZIP in the map search first." : "Open the map first.") }),
-    el("label", {}, "Lead type", type), el("label", { style: "margin-top:8px" }, "Property type", ptype), el("label", { style: "margin-top:8px" }, "How many to add", max),
+    el("label", {}, "Lead type", type), el("label", { style: "margin-top:8px" }, "Property type", ptype), el("label", { style: "margin-top:8px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "How many to add", max),
     el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, pull), msg, out);
   wrap.append(card); document.body.append(wrap);
   let last = null;
-  type.onchange = ptype.onchange = () => { pull.classList.add("hidden"); msg.textContent = ""; };
+  type.onchange = ptype.onchange = beds.onchange = () => { pull.classList.add("hidden"); msg.textContent = ""; };
   check.onclick = async () => {
     if (!where) { msg.textContent = "Open the map first."; return; }
     check.disabled = true; msg.textContent = "Checking…"; out.textContent = "";
-    const r = await natCall({ mode: "count", type: type.value, area: where.area, ptype: ptype.value });
+    const r = await natCall({ mode: "count", type: type.value, area: where.area, ptype: ptype.value, beds_min: +beds.value || 0 });
     check.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: no real search was run."; return; }
@@ -3465,7 +3471,7 @@ function openNational() {
   max.onchange = () => { if (last) check.onclick(); };
   pull.onclick = async () => {
     pull.disabled = true; msg.textContent = "Adding properties…";
-    const r = await natCall({ mode: "pull", type: type.value, area: where.area, max: Number(max.value), ptype: ptype.value });
+    const r = await natCall({ mode: "pull", type: type.value, area: where.area, max: Number(max.value), ptype: ptype.value, beds_min: +beds.value || 0 });
     pull.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: nothing was added or charged."; return; }
@@ -3504,6 +3510,44 @@ function openNational() {
   };
 }
 $("natBtn").onclick = openNational;
+/* ---------- niche presets: app.buybap.com/?niche=sober-living (from buybap.com/for/... pages, creators and social posts) ---------- */
+const NICHES = {
+  "sober-living": { label: "Sober living homes", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Before you buy, check the city's zoning and your state's recovery-residence certification rules. People in recovery are protected by fair housing law, so talk to a local attorney about the setup." },
+  "co-living": { label: "Co-living and rent-by-the-room", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Check local occupancy limits and rental registration rules before you buy." },
+  "group-homes": { label: "Group homes and assisted living", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Care homes need a state license; check your state's licensing agency and local zoning first." },
+  "airbnb": { label: "Short-term rentals (Airbnb, Vrbo)", beds: 2, ptypes: ["sfr", "condo", "unknown"], tip: "2+ bedroom homes and condos. Many cities limit or ban short-term rentals: check the city's rules and permits before you buy." },
+  "section-8": { label: "Section 8 rentals", beds: 3, ptypes: ["sfr", "mf_small", "unknown"], sweet: true, tip: "3+ bedrooms, $100K to $200K county value. Your local housing authority sets rent limits and inspects the home." },
+  "house-hacking": { label: "House hacking", ptypes: ["mf_small"], tip: "Duplexes to fourplexes: live in one unit and rent the others. Owner-occupied loans (FHA, VA) can cover 2-4 units." },
+  "brrrr": { label: "BRRRR and flips", sweet: true, ptypes: ["sfr", "unknown"], tip: "Single-family homes at $100K to $200K county value. Run the numbers with Work this lead before you offer." },
+  "land": { label: "Land", ptypes: ["land"], tip: "Vacant lots and acreage. Check zoning, road access, utilities and any back taxes before you buy." },
+  "mobile-homes": { label: "Mobile homes", ptypes: ["mobile"], tip: "Check whether the home sits on land the owner owns or on a rented lot." },
+};
+const NICHE_KEY = (() => { try { const n = (new URLSearchParams(location.search).get("niche") || "").toLowerCase(); if (NICHES[n]) { localStorage.setItem("bapNiche", n); return n; } } catch (e) { /* private mode */ } return ""; })();
+try {   // a niche link without utm tags still counts as that niche in signup sources
+  if (NICHE_KEY && !localStorage.getItem("bapAttr"))
+    localStorage.setItem("bapAttr", JSON.stringify({ utm_campaign: "niche_" + NICHE_KEY, ref: document.referrer ? document.referrer.slice(0, 120) : "", at: new Date().toISOString(), landing: ("/?niche=" + NICHE_KEY).slice(0, 80) }));
+  else if (NICHE_KEY && !localStorage.getItem("bapAttrSent")) { const a = JSON.parse(localStorage.getItem("bapAttr")); if (!a.niche) { a.niche = NICHE_KEY; localStorage.setItem("bapAttr", JSON.stringify(a)); } }
+} catch (e) { /* private mode */ }
+function nicheGuide(key) {
+  const n = NICHES[key]; if (!n) return;
+  applyFilters({ ...filters(), ptypes: n.ptypes || [], beds: n.beds || 0, sweet: !!n.sweet });
+  state.page = 0; refreshMap(); updateFacets(filters()); if (listOpen) search();
+  const old = $("nicheGuide"); if (old) old.remove();
+  const nat = el("button", { type: "button", class: "small primary", text: "Search any US city" + (n.beds ? " with " + n.beds + "+ bedrooms" : "") });
+  nat.onclick = () => openNational();
+  const x = el("button", { type: "button", class: "ghost small", text: "Close", "aria-label": "Close guide" });
+  const box = el("div", { id: "nicheGuide", class: "panel", role: "note", style: "position:absolute;left:10px;right:10px;bottom:10px;z-index:6;margin:0;max-width:520px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.18)" },
+    el("div", { class: "row2", style: "justify-content:space-between;align-items:center;gap:8px" }, el("b", { text: n.label + ": filters set" }), x),
+    el("p", { class: "sub", style: "margin:4px 0 8px", text: n.tip }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "Move the map to your market. BAP's free county leads cover 45 states; Nationwide leads searches court, recorder and assessor records for any US county." }),
+    el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, nat));
+  x.onclick = () => { box.remove(); try { localStorage.removeItem("bapNiche"); } catch (e) { /* private mode */ } };
+  const host = $("mapWrap"); if (host) { if (getComputedStyle(host).position === "static") host.style.position = "relative"; host.append(box); }
+}
+if (NICHE_KEY) (function waitMap(tries) {
+  if (typeof mapReady !== "undefined" && mapReady && $("fPtypes") && $("fPtypes").childElementCount) { nicheGuide(NICHE_KEY); return; }
+  if (tries < 120) setTimeout(() => waitMap(tries + 1), 500);
+})(0);
 /* phone: secondary tabs live under More */
 (function moreMenu() {
   const more = $("vMore");
