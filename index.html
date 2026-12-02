@@ -200,7 +200,7 @@ main.results { position: relative; padding: 0; }
 .maptools > * { pointer-events: auto; flex: none; }
 /* a lead card on the map hides the floating controls so nothing covers it; they come back when the card closes */
 .mapwrap.card-open .map-top, .mapwrap.card-open .map-legend, .mapwrap.card-open .map-bottom, .mapwrap.card-open .map-note { display: none; }
-.mapsearch-box { position: relative; flex: 1; max-width: 420px; min-width: 0; }
+.mapsearch-box { position: relative; flex: 1; max-width: 420px; min-width: 0; margin: 0; }
 .mapsearch-box .mapsearch { width: 100%; max-width: none; box-sizing: border-box; }
 /* full street-address suggestions under the map search (the browser's own list only knew cities) */
 .mapsug { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 6; background: var(--bg); border: 1px solid var(--line);
@@ -461,11 +461,11 @@ tbody tr:last-child td { border-bottom: 0; }
     <div class="mapwrap" id="mapWrap">
       <div id="map" role="region" aria-label="Map of leads"></div>
       <div class="map-top">
-        <div class="mapsearch-box">
-          <input type="search" id="mapQ" class="mapsearch" placeholder="Any address (driving for dollars), ZIP or owner" aria-label="Search the map"
-            autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
-          <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Address suggestions"></div>
-        </div>
+        <form class="mapsearch-box" id="mapQForm" role="search" action="#" novalidate>
+          <input type="search" id="mapQ" class="mapsearch" placeholder="City, county, ZIP, address or owner" aria-label="Search the map"
+            enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-controls="mapSug" aria-expanded="false">
+          <div class="mapsug hidden" id="mapSug" role="listbox" aria-label="Search suggestions"></div>
+        </form>
         <div class="maptools">
         <button class="mapbtn filters-toggle" id="mapFilters" type="button">Filters</button>
         <button class="mapbtn" id="myLoc" type="button" title="Use my location" aria-label="Use my location">📍</button>
@@ -795,7 +795,7 @@ const DEMO_STEPS = [
   { view: "leads", target: "mapFilters", title: "Stack filters to find motivated sellers",
     text: "Every box you check narrows the list. Tax delinquent + absentee owner + senior shows only owners who are all three." },
   { view: "leads", target: "mapQ", title: "Driving for dollars",
-    text: "Type any street address in the U.S. BAP finds it, drops a pin and shows Zillow, Street View and whether it's already a distress lead." },
+    text: "Type a city, county or ZIP and tap Search to jump there. Type any street address in the U.S. and BAP drops a pin and shows Zillow, Street View and whether it's already a distress lead." },
   { view: "pipe", target: "vPipe", title: "Your deal pipeline",
     text: "Save leads, skip trace owners for phone numbers, run an AI deal analysis, estimate repairs and value, and track every deal from first call to closing." },
   { view: "lend", target: "vLend", title: "Lenders and loan packages",
@@ -1273,12 +1273,14 @@ async function buildStaticFilters() {
       el("span", { class: "n" })));
 }
 // live counts: what each unchecked box would give with the other choices; zero options are dimmed
+let facetSeq = 0;   // only the newest answer may change the boxes (an older, slower one can arrive after it)
 async function updateFacets(f) {
+  const seq = ++facetSeq;
   const base = { p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null };
   const bb = (typeof leadMap !== "undefined" && leadMap && typeof mapReady !== "undefined" && mapReady) ? leadMap.getBounds() : null;
   const { data } = bb ? await sb.rpc("lead_facets_view", { ...base, p_west: bb.getWest(), p_south: bb.getSouth(), p_east: bb.getEast(), p_north: bb.getNorth() })
                       : await sb.rpc("lead_facets", base);
-  if (!data) return;
+  if (seq !== facetSeq || !data) return;
   for (const [box, counts] of [["fKinds", data.kinds || {}], ["fFlags", data.flags || {}]]) {
     $(box).querySelectorAll("label").forEach((lab) => {
       const i = lab.querySelector("input"), n = Number(counts[i.value] || 0), span = lab.querySelector(".n");
@@ -1768,22 +1770,35 @@ function mapFeatures(data) {
 // what the "not covered" note's button does, in plain words: the count costs the member nothing; adding is what's paid
 const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
 let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
+// each refresh gets a number; an answer for an older view (slow when the database is busy) is dropped,
+// so it can't overwrite the count and pins of the view on screen ("594 leads in view" with no pins)
+let mapSeq = 0;
 async function refreshMap() {
   if (!mapReady) return;
+  const seq = ++mapSeq;
   const f = filters();
   let { data, error } = await sb.rpc("lead_map", mapArgs(f));
+  if (seq !== mapSeq) return;
   if (error && /timeout|canceling/i.test(error.message)) {          // busy moment (index refresh): try once more
     $("mapCount").textContent = "Loading leads…";
     await new Promise((r) => setTimeout(r, 1500));
+    if (seq !== mapSeq) return;
     ({ data, error } = await sb.rpc("lead_map", mapArgs(f)));
+    if (seq !== mapSeq) return;
   }
-  if (error) { $("mapCount").textContent = /timeout|canceling/i.test(error.message) ? "The map is busy right now. Zoom in or try again in a moment." : "Couldn't load the map: " + error.message; return; }
+  if (error) { $("mapCount").textContent = /timeout|canceling/i.test(error.message) ? "The map is slow right now. Zoom in a little, or try again in a moment." : "Couldn't load the map: " + error.message; return; }
   leadMap.getSource("leads").setData({ type: "FeatureCollection", features: mapFeatures(data) });
   const n = Number(data.total || 0), active = filtersActive(f);
   $("mapCount").textContent = n.toLocaleString("en-US") + (n === 1 ? " lead" : " leads") + " in view";
   const me = $("mapEmpty");
   if (n === 0 && !drawArea && !emptyNoteClosed && !mapCardOpen) {     // not over an address or lead card the member opened
     me.textContent = ""; me.classList.remove("more");
+    if (f.q) {                                   // a typed owner or street filter is on: say so and offer to clear it
+      me.append(el("span", { text: "No leads match \u201c" + f.q + "\u201d here. " }),
+        el("button", { class: "small", type: "button", text: "Clear search", onclick: () => { me.classList.add("hidden"); $("mapQ").value = ""; clearTextSearch(true); } }),
+        el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
+      me.classList.remove("hidden");
+    } else {
     const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
       : "BAP has no county lists for this area yet. " });
     me.append(lead,
@@ -1793,6 +1808,7 @@ async function refreshMap() {
       el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
     me.classList.remove("hidden");
     if (!active) areaName(leadMap.getCenter()).then((nm) => { if (nm && lead.isConnected) lead.textContent = "BAP has no county lists for " + nm + " yet. "; });
+    }
   } else me.classList.add("hidden");
   // the list always works: it shows the leads in the map view (plus any filters)
   $("listBtn").disabled = n === 0;
@@ -1957,7 +1973,11 @@ function openGuide() {
   $("drawer").classList.add("open"); $("drawer").setAttribute("aria-hidden", "false"); $("scrim").classList.remove("hidden");
   try { history.pushState({ bapView: setView._cur, bapGuide: 1 }, ""); } catch (e) { /* ignore */ }
 }
-/* address suggestions as you type: full street addresses near the map view, forgiving spelling */
+/* ---------- map search: one box for a city, county, ZIP, street address or owner name ----------
+   A city, county or ZIP moves the map there (forgiving spelling: "Newport new, va" finds Newport News, VA).
+   A street address opens its property card. Anything else searches owner and street names in BAP's leads.
+   The box is a form, so the phone keyboard's Go / Search key submits it (Dec 2 2026: Enter did nothing useful
+   for a city name, which used to become an owner-name filter that emptied the map). */
 let sugItems = [], sugOn = -1, sugSeq = 0, sugTimer = null;
 function sugBox() { return $("mapSug"); }
 function sugHide() { sugItems = []; sugOn = -1; sugBox().classList.add("hidden"); sugBox().textContent = ""; $("mapQ").setAttribute("aria-expanded", "false"); }
@@ -1971,13 +1991,195 @@ function sugShow(items) {
   items.forEach((it, i) => {
     const parts = it.text.replace(/, USA$/, "").split(", ");
     const b = el("button", { type: "button", role: "option" });
-    b.append(document.createTextNode(parts[0]));
-    if (parts.length > 1) b.append(el("small", { text: parts.slice(1).join(", ") }));
+    b.append(document.createTextNode(it.sub != null ? it.text : parts[0]));
+    const sub = it.sub != null ? it.sub : parts.slice(1).join(", ");
+    if (sub) b.append(el("small", { text: sub }));
     b.addEventListener("mousedown", (e) => { e.preventDefault(); sugPick(i); });
     box.append(b);
   });
   box.classList.remove("hidden"); $("mapQ").setAttribute("aria-expanded", "true");
 }
+// place names: "Newport News city" / "Harris County" / "St. Louis" all compare on their plain words
+const normPlace = (s) => String(s || "").toLowerCase().replace(/\bst\.?\s/g, "saint ").replace(/\b(county|parish|borough|city|town|village|of|the)\b/g, " ")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+function editDistance(a, b) {
+  if (Math.abs(a.length - b.length) > 3) return 99;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// "Newport new, va" -> { name: "Newport new", st: "VA" }; "Hampton va" -> Hampton + VA; "Austin, Texas" -> Austin + TX
+function splitPlaceQuery(q) {
+  const t = String(q || "").trim().replace(/,?\s*(usa|us|united states)\.?$/i, "").trim();
+  const comma = t.lastIndexOf(",");
+  if (comma > 0) {
+    const tail = t.slice(comma + 1).trim().replace(/\s+\d{5}(-\d{4})?$/, ""), st = stateCode(tail);
+    if (st) return { name: t.slice(0, comma).trim(), st };
+  }
+  const m = t.match(/^(.+?)\s+([A-Za-z]{2})$/);
+  if (m && Object.values(US_STATES).includes(m[2].toUpperCase())) return { name: m[1].replace(/,$/, "").trim(), st: m[2].toUpperCase() };
+  return { name: t, st: "" };
+}
+// how well a place's name fits what was typed: 3 same, 2 close (a word still being typed, or a typo or two), 1 loose, 0 no
+function placeFit(typed, name) {
+  const a = normPlace(typed), b = normPlace(name);
+  if (!a || !b) return 0;
+  if (a === b) return 3;
+  if (b.startsWith(a) && a.length >= 3) return a.length >= b.length * 0.6 ? 2 : 1;      // "newport new" -> "newport news"
+  if (a.length >= 4 && editDistance(a, b) <= Math.max(1, Math.floor(b.length / 5))) return 2;   // "chesapeak", "virgina beach"
+  if (a.length >= 3 && b.split(" ").some((w) => w.startsWith(a))) return 1;
+  return 0;
+}
+// markets BAP has leads for (the dropdown's list), matched with no network call
+function matchMarkets(q, max) {
+  const { name, st } = splitPlaceQuery(q), out = [];
+  for (const [key, m] of Object.entries(MARKETS)) {
+    if (key === "us" || m.alias || (st && m.st !== st)) continue;
+    const fit = Math.max(placeFit(name, m.city), placeFit(name, m.county), placeFit(name, m.name));
+    if (fit) out.push({ key, m, fit });
+  }
+  return out.sort((x, y) => y.fit - x.fit || y.m.n - x.m.n).slice(0, max || 4);
+}
+const ESRI_PLACES = encodeURIComponent("Populated Place,Subregion,Postal");
+// one Esri place (city, county, ZIP) -> where to move the map
+function esriPlace(c) {
+  const t = c.attributes || {}, e = c.extent;
+  const label = String(c.address || "").replace(/, USA$/, "");
+  return { label, lat: c.location.y, lng: c.location.x, st: t.RegionAbbr || "", type: t.Addr_type || "",
+    b: e && isFinite(e.xmin) && e.xmax > e.xmin ? [[e.xmin, e.ymin], [e.xmax, e.ymax]] : null };
+}
+async function esriPlaceByKey(text, magicKey) {
+  const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=Addr_type,RegionAbbr" +
+    "&magicKey=" + encodeURIComponent(magicKey) + "&SingleLine=" + encodeURIComponent(text))).json();
+  const c = (j.candidates || [])[0];
+  return c && c.location ? esriPlace(c) : null;
+}
+// a city, county or ZIP for what was typed. strong = sure enough to go there without first checking owner names
+async function findPlace(q) {
+  const { name, st } = splitPlaceQuery(q);
+  if (/^\d{5}$/.test(q.trim())) {                                  // a ZIP
+    try {
+      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&category=Postal&outFields=Addr_type,RegionAbbr&SingleLine=" + q.trim())).json();
+      const c = (j.candidates || [])[0];
+      if (c && c.location && c.score >= 90) return { best: esriPlace(c), strong: true };
+    } catch (e) { /* fall through */ }
+  }
+  const mk = matchMarkets(q, 1)[0];
+  if (mk && mk.fit >= 2) return { best: { label: mk.m.name, b: mk.m.b, marketKey: mk.key, st: mk.m.st }, strong: true };
+  let best = null, bestFit = 0;
+  // 1) Esri's quick list: finishes a half-typed word ("Newport new" -> Newport News)
+  try {
+    const text = st ? name + ", " + st : name;
+    const j = await (await fetch(ESRI_GC + "suggest?f=json&countryCode=USA&maxSuggestions=5&category=" + ESRI_PLACES + "&text=" + encodeURIComponent(text))).json();
+    for (const s of (j.suggestions || []).filter((x) => !x.isCollection)) {
+      const parts = s.text.replace(/, USA$/, "").split(", "), sst = parts[parts.length - 1];
+      if (st && sst !== st) continue;
+      const fit = /^\d{5}$/.test(parts[0]) ? 0 : placeFit(name, parts[0]);
+      if (fit > bestFit) { bestFit = fit; best = { text: s.text, magicKey: s.magicKey }; }
+      if (fit === 3) break;
+    }
+    if (best) best = await esriPlaceByKey(best.text, best.magicKey);
+  } catch (e) { best = null; bestFit = 0; }
+  // 2) Esri's full lookup: forgives a misspelled word ("Chesapeke")
+  if (!best) {
+    try {
+      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=3&category=" + ESRI_PLACES +
+        "&outFields=Addr_type,RegionAbbr&SingleLine=" + encodeURIComponent(st ? name + ", " + st : name))).json();
+      for (const c of j.candidates || []) {
+        const t = c.attributes || {};
+        if (!c.location || c.score < 80 || (st && t.RegionAbbr !== st)) continue;
+        best = esriPlace(c); bestFit = Math.max(1, placeFit(name, String(c.address).split(",")[0])); break;
+      }
+    } catch (e) { /* fall through */ }
+  }
+  // 3) backup map search, if Esri can't be reached
+  if (!best) {
+    try {
+      const j = await (await fetch("https://photon.komoot.io/api/?limit=3&lang=en&osm_tag=place&q=" + encodeURIComponent(st ? name + ", " + st : name))).json();
+      for (const f of j.features || []) {
+        const p = f.properties || {}, pst = stateCode(p.state);
+        if (p.countrycode && p.countrycode !== "US") continue;
+        if (st && pst !== st) continue;
+        const fit = placeFit(name, p.name);
+        if (!fit) continue;
+        const [lng, lat] = f.geometry.coordinates, e = p.extent;      // photon extent: [west, north, east, south]
+        best = { label: [p.name, pst].filter(Boolean).join(", "), lat, lng, st: pst, b: e ? [[e[0], e[3]], [e[2], e[1]]] : null };
+        bestFit = fit; break;
+      }
+    } catch (e) { /* nothing found */ }
+  }
+  // typed a state, or the name fits well: it's a place. A loose fit ("Smith" -> Smithfield) checks owner names first
+  return { best, strong: !!best && (bestFit >= 2 || (!!st && bestFit >= 1)) };
+}
+// drop the owner/street text filter (it stays on the map and in the list until cleared)
+function clearTextSearch(doRefresh) {
+  if (!$("fQ").value) return false;
+  $("fQ").value = "";
+  if (doRefresh !== false) refresh();
+  return true;
+}
+function goToPlace(p, typed) {
+  const hadText = clearTextSearch(false);
+  if (d4dPopup) d4dPopup.remove();
+  if (d4dMarker) { d4dMarker.remove(); d4dMarker = null; }
+  emptyNoteClosed = false;                                           // say so if BAP has no lists for the new area
+  $("mapQ").value = p.label || typed || "";
+  const sel = $("marketSel");
+  sel.value = p.marketKey && MARKETS[p.marketKey] ? p.marketKey : "";
+  if (p.marketKey) { try { localStorage.setItem("bapMarket", p.marketKey); } catch (e) { /* private mode */ } }
+  if (p.b) leadMap.fitBounds(p.b, { padding: 30, maxZoom: p.type === "Postal" ? 14 : 13, duration: 900 });
+  else leadMap.flyTo({ center: [p.lng, p.lat], zoom: p.type === "Postal" ? 13 : 12 });
+  if (hadText) refresh();
+  // a single word that's also a town ("Smith" -> Smithfield) may have meant an owner: one tap searches owners instead
+  const { st } = splitPlaceQuery(typed || "");
+  if (typed && !st && !p.marketKey && !/^\d{5}$/.test(typed.trim()) && !/\s/.test(typed.trim())) {
+    const note = $("mapNote"); note.textContent = "";
+    note.append(document.createTextNode("Showing " + (p.label || typed) + ". "),
+      el("button", { class: "ghost small", type: "button", text: "Search owners named “" + typed + "” instead",
+        onclick: async () => { note.classList.add("hidden"); $("mapQ").value = typed; await ownerSearch(typed, true); } }));
+    note.classList.remove("hidden"); setTimeout(() => note.classList.add("hidden"), 10000);
+  }
+}
+// owner or street name across all of BAP's mapped leads; keeps the text filter on when it finds some
+async function ownerSearch(q, sayIfNone) {
+  const prev = $("fQ").value;
+  $("fQ").value = q;
+  const f = filters();
+  $("mapCount").textContent = "Searching owner and street names…";
+  const { data, error } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
+  if (error || !data) { $("fQ").value = prev; if (sayIfNone) $("mapCount").textContent = "Couldn't search owner names just now. Try again in a moment."; return -1; }
+  const pts = [...((data.mode === "pins" ? data.items : []) || []), ...(data.groups || [])];
+  if (!pts.length) {
+    $("fQ").value = prev;
+    if (sayIfNone) $("mapCount").textContent = "No owner or street in BAP's leads matches “" + q + "”.";
+    return 0;
+  }
+  emptyNoteClosed = false;
+  if (pts.length === 1) leadMap.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 17 });
+  else { const b = new maplibregl.LngLatBounds(); for (const p of pts) b.extend([p.lng, p.lat]); leadMap.fitBounds(b, { padding: 60, maxZoom: 16 }); }
+  refresh();
+  return pts.length;
+}
+async function runMapSearch(raw) {
+  const q = String(raw || "").trim();
+  clearTimeout(sugTimer); sugHide(); sugSeq++;
+  $("mapQ").blur();                                                  // closes the phone keyboard
+  if (!q) { clearTextSearch(); return; }
+  if (!mapReady) { $("mapCount").textContent = "The map is still loading. Try again in a moment."; return; }
+  if (looksLikeAddress(q)) { clearTextSearch(); await showAddressCard(q); return; }
+  $("mapCount").textContent = "Searching…";
+  const { best, strong } = await findPlace(q);
+  if (best && strong) { goToPlace(best, q); return; }
+  const n = await ownerSearch(q, !best);
+  if (n > 0) return;
+  if (best) { goToPlace(best, q); return; }
+  if (n === 0) $("mapCount").textContent = "Couldn't find “" + q + "”. Check the spelling, or add the state, like “Newport News, VA”.";
+}
+// suggestions as you type: street addresses near the map view (house number first), or cities, counties and markets
 async function sugFetch(q) {
   const seq = ++sugSeq;
   const near = (mapReady && leadMap) ? leadMap.getCenter() : null;
@@ -2000,30 +2202,62 @@ async function sugFetch(q) {
   for (const it of [...best, ...quick]) { const k = key(it.text); if (!seen.has(k)) { seen.add(k); out.push(it); } }
   if (document.activeElement === $("mapQ")) sugShow(out.slice(0, 6));
 }
+function marketItems(q) {
+  return matchMarkets(q, 4).map(({ key, m }) => ({ text: m.name, sub: Number(m.n).toLocaleString("en-US") + " BAP leads", market: key }));
+}
+async function placeSugFetch(q) {
+  const seq = ++sugSeq;
+  const local = marketItems(q);
+  let far = [];
+  try {
+    const { name, st } = splitPlaceQuery(q);
+    const j = await (await fetch(ESRI_GC + "suggest?f=json&countryCode=USA&maxSuggestions=6&category=" + ESRI_PLACES +
+      "&text=" + encodeURIComponent(st ? name + ", " + st : q))).json();
+    far = (j.suggestions || []).filter((s) => !s.isCollection).map((s) => ({ text: s.text, magicKey: s.magicKey, place: true }));
+  } catch (e) { /* the markets still show */ }
+  if (seq !== sugSeq) return;
+  // a market BAP covers is listed once, with its lead count
+  const have = new Set(local.map((it) => normPlace(it.text.split(",")[0]) + "|" + it.text.split(", ").pop()));
+  const rest = far.filter((it) => { const p = it.text.replace(/, USA$/, "").split(", "); return !have.has(normPlace(p[0]) + "|" + p[p.length - 1]); });
+  if (document.activeElement === $("mapQ")) sugShow([...local, ...rest].slice(0, 6));
+}
 async function sugPick(i) {
   const it = sugItems[i]; if (!it) return;
   sugHide(); sugSeq++;
+  const typed = $("mapQ").value.trim();
   $("mapQ").value = it.text.replace(/, USA$/, ""); $("mapQ").blur();
-  let known = it.known || null;
+  if (!mapReady) return;
+  if (it.market && MARKETS[it.market]) { const m = MARKETS[it.market]; goToPlace({ label: m.name, b: m.b, marketKey: it.market }); return; }
+  let known = it.known || null, place = null;
   if (!known && it.magicKey) {
     try {
-      const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=" + ESRI_FIELDS +
-        "&magicKey=" + encodeURIComponent(it.magicKey) + "&SingleLine=" + encodeURIComponent(it.text))).json();
-      const c = (j.candidates || [])[0];
-      if (c && c.location) known = esriAddr(c);
-    } catch (e) { /* fall back to the typed-address lookup */ }
+      if (it.place) place = await esriPlaceByKey(it.text, it.magicKey);
+      else {
+        const j = await (await fetch(ESRI_GC + "findAddressCandidates?f=json&countryCode=USA&maxLocations=1&outFields=" + ESRI_FIELDS +
+          "&magicKey=" + encodeURIComponent(it.magicKey) + "&SingleLine=" + encodeURIComponent(it.text))).json();
+        const c = (j.candidates || [])[0];
+        if (c && c.location) { known = esriAddr(c); if (!known.exact) place = esriPlace(c); }
+      }
+    } catch (e) { /* fall back to a typed search */ }
   }
-  if (!mapReady) return;
-  if (known && !known.exact) {                                  // a ZIP or town: just go there
-    leadMap.flyTo({ center: [known.lng, known.lat], zoom: 13 }); return;
-  }
+  if (place) { goToPlace(place); return; }                      // a city, county or ZIP: go there
+  if (it.place) { await runMapSearch($("mapQ").value || typed); return; }
+  clearTextSearch();
   await showAddressCard($("mapQ").value.trim(), known || undefined);
 }
 $("mapQ").addEventListener("input", () => {
   clearTimeout(sugTimer);
   const q = $("mapQ").value.trim();
-  if (q.length < 3 || !/^\d/.test(q)) { sugSeq++; return sugHide(); }   // owner names and words don't get address suggestions
-  sugTimer = setTimeout(() => sugFetch(q), 220);
+  if (!q) { sugSeq++; sugHide(); clearTextSearch(); return; }      // emptied the box: the owner filter goes too
+  if (/^\d/.test(q)) {                                             // house number or ZIP
+    if (q.length < 3) { sugSeq++; return sugHide(); }
+    sugTimer = setTimeout(() => sugFetch(q), 220);
+    return;
+  }
+  if (q.length < 2) { sugSeq++; return sugHide(); }
+  const local = marketItems(q);                                    // markets BAP covers show at once
+  if (local.length && document.activeElement === $("mapQ")) sugShow(local);
+  sugTimer = setTimeout(() => placeSugFetch(q), 250);
 });
 $("mapQ").addEventListener("blur", () => setTimeout(sugHide, 150));
 $("mapQ").addEventListener("keydown", (e) => {
@@ -2032,23 +2266,11 @@ $("mapQ").addEventListener("keydown", (e) => {
   else if (e.key === "ArrowUp") { e.preventDefault(); sugMark((sugOn - 1 + sugItems.length) % sugItems.length); }
   else if (e.key === "Escape") { sugHide(); }
 });
-// the map search box drives the same text filter, then flies to what it found
-$("mapQ").addEventListener("keydown", async (e) => {
-  if (e.key !== "Enter" || !mapReady) return;
-  if (sugOn >= 0 && sugItems[sugOn]) { e.preventDefault(); await sugPick(sugOn); return; }
-  sugHide(); sugSeq++;
-  if (looksLikeAddress($("mapQ").value)) { e.preventDefault(); $("mapQ").blur(); await showAddressCard($("mapQ").value.trim()); return; }
-  $("fQ").value = $("mapQ").value.trim();
-  const f = filters();
-  const { data, error } = await sb.rpc("lead_map", { ...mapArgs(f), p_west: -125, p_south: 24, p_east: -66, p_north: 50, p_zoom: 18, p_max_pins: 200 });
-  if (error) { $("mapCount").textContent = "Couldn't search the map just now. Try again."; return; }
-  const pts = (data && data.mode === "pins" ? data.items : []) || [];
-  if (pts.length === 1) leadMap.flyTo({ center: [pts[0].lng, pts[0].lat], zoom: 17 });
-  else if (pts.length > 1) {
-    const b = new maplibregl.LngLatBounds(); for (const p of pts) b.extend([p.lng, p.lat]);
-    leadMap.fitBounds(b, { padding: 60, maxZoom: 16 });
-  } else { refreshMap(); $("mapCount").textContent = "No mapped leads match that search yet"; }
-  updateFacets(f);
+// Enter on a keyboard, Go / Search on a phone: the form submits
+$("mapQForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (sugOn >= 0 && sugItems[sugOn]) { await sugPick(sugOn); return; }
+  await runMapSearch($("mapQ").value);
 });
 $("fQ").addEventListener("input", () => { $("mapQ").value = $("fQ").value; });
 
@@ -2299,16 +2521,50 @@ async function showAddressCard(q, known, deal) {
 
 /* ---------- market switcher: built from the data, so every county with real leads shows up on its own ---------- */
 const MARKETS = { us: { name: "Entire US", b: [[-125, 24.3], [-66.9, 49.4]] } };
+// The city list: readable names, one row per place, A to Z by state then city.
+// market_list() builds names from county records, which gives some broken ones ("Rd, NY", "Shelbyvil, IN")
+// and some doubles ("Virginia Beach" and "Virginia Beach city"). Fixed here, by the market's key.
+const MARKET_NAME_FIX = { "NY|Monroe": "Rochester", "CO|Adams": "Thornton", "GA|Rockdale": "Conyers", "MD|Prince George's": "Prince George's County",
+  "IN|Shelby": "Shelbyville", "NY|Brooklyn": "Brooklyn", "DC|District of Columbia": "Washington", "DC|Washington": "Washington",
+  "TX|Collin": "McKinney", "NE|Keya Paha": "Keya Paha County", "LA|East Baton Rouge": "Baton Rouge" };
+// list = market_list() rows { key, label, n, b }; states = US_STATES. Returns the rows to show, sorted, with merged doubles.
+function cleanMarkets(list, states) {
+  const stName = {}; for (const [nm, code] of Object.entries(states || {})) stName[code] = nm.replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bOf\b/, "of");
+  const byName = new Map(), alias = {};
+  for (const m of list || []) {
+    if (!m || !m.key || !Array.isArray(m.b)) continue;
+    const [st, county] = String(m.key).split("|");
+    let name = MARKET_NAME_FIX[m.key] || String(m.label || county || "").replace(/,\s*[A-Z]{2}$/, "");
+    name = name.replace(/\s+city$/i, "").replace(/\s+/g, " ").trim();            // Virginia's independent cities
+    if (!name) continue;
+    const id = st + "|" + name.toLowerCase(), n = Number(m.n || 0);
+    const cur = byName.get(id);
+    if (!cur) { byName.set(id, { key: m.key, name, city: name.replace(/\s+(County|Parish)$/, ""), county: (county || "").replace(/\s+city$/i, ""), st, n, b: m.b.map((c) => [...c]) }); continue; }
+    // the same place twice: one row, both counts, a box around both
+    const keep = n > cur.n ? m.key : cur.key, drop = keep === m.key ? cur.key : m.key;
+    alias[drop] = keep; cur.key = keep; cur.n += n;
+    cur.b = [[Math.min(cur.b[0][0], m.b[0][0]), Math.min(cur.b[0][1], m.b[0][1])], [Math.max(cur.b[1][0], m.b[1][0]), Math.max(cur.b[1][1], m.b[1][1])]];
+  }
+  for (const [k, v] of Object.entries(alias)) { let t = v; while (alias[t]) t = alias[t]; alias[k] = t; }
+  const rows = [...byName.values()].map((r) => ({ ...r, stateName: stName[r.st] || r.st }));
+  rows.sort((a, b) => a.stateName.localeCompare(b.stateName) || a.name.localeCompare(b.name, "en", { sensitivity: "base" }));
+  return { rows, alias };
+}
 async function loadMarkets() {
   const sel = $("marketSel");
   try {
     const { data } = await sb.rpc("market_list");
-    for (const m of data || []) {
-      MARKETS[m.key] = { name: m.label, b: m.b };
-      sel.append(el("option", { value: m.key, text: m.label + " (" + Number(m.n).toLocaleString("en-US") + ")" }));
+    const { rows, alias } = cleanMarkets(data, US_STATES);
+    let group = null, groupSt = null;
+    for (const r of rows) {
+      MARKETS[r.key] = { name: r.name + ", " + r.st, city: r.city, county: r.county, st: r.st, n: r.n, b: r.b };
+      if (r.st !== groupSt) { groupSt = r.st; group = el("optgroup", { label: r.stateName }); sel.append(group); }
+      group.append(el("option", { value: r.key, text: r.name + ", " + r.st + " (" + r.n.toLocaleString("en-US") + ")" }));
     }
+    for (const [k, to] of Object.entries(alias)) MARKETS[k] = { ...MARKETS[to], alias: to };   // old saved picks still work
   } catch (e) { /* the list keeps "Entire US" */ }
   let k = null; try { k = localStorage.getItem("bapMarket"); } catch (e) { /* private mode */ }
+  if (k && MARKETS[k] && MARKETS[k].alias) k = MARKETS[k].alias;
   if (k && MARKETS[k]) { sel.value = k; if (leadMap) leadMap.fitBounds(MARKETS[k].b, { padding: 20, duration: 0 }); }
 }
 $("marketSel").onchange = () => {
