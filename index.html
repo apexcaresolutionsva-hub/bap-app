@@ -5403,16 +5403,46 @@ async function ambassadorPanels(box) {
         el("p", { style: "margin:0 0 4px" }, "Your code: ", el("b", { text: a.code })),
         el("p", { style: "margin:0 0 6px;word-break:break-all" }, "Your link: ", el("b", { text: link }), " ", copy),
         el("p", { class: "sub", style: "margin:0 0 8px", text: "New members who use your link or code get 25% off their first 3 months on a monthly plan. You earn " +
-          Math.round(Number(a.rate) * 100) + "% of what each of your members pays for their plan, for every month they stay. Earnings are held 30 days in case of refunds, then paid out monthly. Once your first member pays, you get 25% off your own monthly plan for 3 months." }),
+          Math.round(Number(a.rate) * 100) + "% of what each of your members pays for their plan, for every month they stay. Earnings are held 30 days in case of refunds, then sent to your bank through Stripe on the 5th of each month (once you have $25 or more ready). Once your first member pays, you get 25% off your own monthly plan for 3 months." }),
         el("p", { style: "margin:0 0 6px" }, "Signed up: ", el("b", { text: String(a.signups) }), " · Paying now: ", el("b", { text: String(a.paying) })),
         el("p", { style: "margin:0 0 8px" }, "On 30-day hold: ", el("b", { text: ambCents(a.on_hold_cents) }), " · Ready to pay out: ", el("b", { text: ambCents(a.payable_cents) }),
           " · Paid to you so far: ", el("b", { text: ambCents(a.paid_cents) })));
       for (const m of a.members || []) mine.append(el("p", { class: "sub", style: "margin:0 0 2px", text: m.who + " · joined " +
         new Date(m.joined).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + " · " +
         (m.plan === "free" ? "free plan" : m.plan + (m.status === "trialing" ? " (free trial)" : "")) + " · earned " + ambCents(m.earned_cents) }));
+      ambPayoutBox(mine);
     }
   } catch (e) { /* not an ambassador */ }
   if (await isBapOwner()) { ambAdmin(adminBox); empAdmin(empAdminBox); }
+}
+/* ---------- Ambassador payouts: Stripe Connect Express (Dec 2 2026). Stripe collects bank + tax details; BAP never sees them. ---------- */
+async function ambPayoutBox(host) {
+  const box = el("div", { class: "panel", style: "margin:10px 0;padding:10px 12px" }); host.append(box);
+  const msg = el("p", { class: "sub", style: "margin:6px 0 0" });
+  let p = null;
+  try { const r = await sb.rpc("my_ambassador_payout"); p = r.data; } catch (e) { /* offline */ }
+  if (/[?&]amb_payouts=/.test(location.search)) {   // back from Stripe: refresh the status once
+    try { const { data } = await sb.functions.invoke("ambassador-payouts", { body: { action: "status" } }); if (data && data.ok) p = { ...(p || {}), has_account: data.has_account, ready: data.ready, note: data.note }; } catch (e) { /* keep old */ }
+  }
+  const min = ambCents((p && p.minimum_cents) || 2500);
+  const btn = el("button", { class: "primary small", type: "button" });
+  if (p && p.ready) {
+    box.append(el("b", { text: "Payouts are set up" }), el("p", { class: "sub", style: "margin:4px 0 8px", text: "Stripe sends what's ready to your bank on the 5th of each month, once you have " + min + " or more. Stripe sends your 1099 at tax time." }));
+    btn.textContent = "Update bank or tax details"; btn.className = "ghost small";
+  } else {
+    box.append(el("b", { text: p && p.has_account ? "Finish payout setup" : "Set up payouts" }),
+      el("p", { class: "sub", style: "margin:4px 0 8px", text: (p && p.note ? p.note + " " : "") + "Stripe pays your commission straight to your bank. It takes about 5 minutes: your bank account and tax details go to Stripe, not BAP." }));
+    btn.textContent = p && p.has_account ? "Continue with Stripe" : "Set up payouts with Stripe";
+  }
+  btn.onclick = async () => {
+    btn.disabled = true; msg.textContent = "Opening Stripe…";
+    const { data, error } = await sb.functions.invoke("ambassador-payouts", { body: { action: "onboard" } });
+    if (data && data.url) { location.href = data.url; return; }
+    btn.disabled = false; msg.className = "msg err";
+    msg.textContent = (data && data.error) || "Couldn't open Stripe. Try again in a minute.";
+    if (error && !data) console.warn(error);
+  };
+  box.append(btn, msg);
 }
 /* ---------- Employee accounts: BAP covers the plan and services up to a monthly budget ---------- */
 const empUsd = (v) => "$" + Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
