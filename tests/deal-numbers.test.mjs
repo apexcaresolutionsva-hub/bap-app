@@ -60,7 +60,7 @@ test("an ARV under the as-is value is explained, not shown silently", () => {
   assert.match(M.valueCheck(294000, 280000, 330000), /low end of the ARV is likely too low/);
   assert.equal(M.valueCheck(294000, 300000, 330000), null);
   assert.equal(M.valueCheck(null, 225000, 270000), null);
-  assert.match(slice("function renderAnalysis(box, a, at) {", "\n}\n"), /row\("Value check", valueCheck\(/);
+  assert.match(slice("function renderAnalysis(box, a, at, act) {", "\n}\n"), /row\("Value check", valueCheck\(/);
   // Deal numbers no longer takes the top of RentCast's as-is range as the ARV
   assert.ok(!html.includes("avm.high || avm.value"));
   assert.ok(!html.includes('["mArv", v && (v.high || v.value)]'));
