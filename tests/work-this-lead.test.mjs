@@ -37,18 +37,17 @@ function load({ confirmAnswer = true } = {}) {
 const HELD = { id: "e98", to_name: "Earl Moore", to_address: "2541 7th Ave Apt 7K, New York, NY, 10039-3526", status: "held",
   body_html: "<p>Dear Mr. Moore,</p>", created_at: "2026-12-02T18:09:38Z" };
 
-test("a lead outside the pipeline offers Work this lead, which adds it and opens the mailer on a letter", () => {
-  const panel = slice("async function renderPipePanel(propertyId, pp) {", "pp.append(el(\"h3\", { text: \"In your pipeline\" }));");
+test("Work this lead adds the lead and opens the blitz menu; leads already in the pipeline have the button too", () => {
+  const panel = slice("async function renderPipePanel(propertyId, pp) {", "const stage = el(\"select\", { id: \"ppStage\" });");
   assert.match(panel, /text: "Work this lead"/);
   assert.match(panel, /add_to_pipeline/);
-  assert.match(panel, /if \(letter\) mailFocus = propertyId;/);
-  assert.match(panel, /Nothing is mailed until you press Mail it/);
-  const mail = slice("async function renderMailSection(", "\nasync function servicePrices(");
-  assert.match(mail, /const focus = mailFocus === propertyId; if \(focus\) mailFocus = null;/);
-  assert.match(mail, /piece\.value = "letter"/);
-  // opening the mailer never mails: the only mail calls stay behind their own buttons
-  const focusBlock = mail.slice(mail.indexOf("if (focus) {"));
-  assert.doesNotMatch(focusBlock.slice(0, focusBlock.indexOf("\n  }\n")), /mail_queue|mail_letter_approve|doSend/);
+  assert.match(panel, /if \(letter\) blitzFocus = propertyId;/);
+  assert.match(panel, /Nothing runs until you press Run/);
+  // in the pipeline: the same menu, never for a wholesaler's deal (worked through the wholesaler)
+  assert.match(panel, /if \(!wholesaleOf\(L\)\) \{/);
+  assert.match(panel, /openBlitz\(bz, one/);
+  // opening the menu never runs anything: no paid or outreach call in the panel itself
+  assert.doesNotMatch(panel, /mail_queue|mail_letter_approve|queue_text|functions\.invoke/);
 });
 
 test("a held drafted letter shows who it goes to, can be read, and mails only after the member confirms", async () => {
