@@ -182,6 +182,12 @@ aside.filters h2:first-child { margin-top: 0; }
 .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .checks .n { margin-left: auto; color: var(--muted); font-size: 13px; }
 .checks label.zero { opacity: .45; cursor: default; }
+/* Nationwide leads: tick several lead types and property types, searched together */
+.natGroup { border: 0; padding: 0; margin: 10px 0 0; min-width: 0; }
+.natGroup legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0; }
+.natPick { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 10px; margin-top: 2px; }
+.panel .natPick label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--ink); min-height: 34px; cursor: pointer; }
+.panel .natPick input { width: 18px; height: 18px; padding: 0; margin: 0; flex: none; accent-color: var(--brand); }
 .row2 { display: flex; gap: 8px; align-items: center; }
 input[type=range] { width: 100%; accent-color: var(--brand); }
 .filters select, .filters input[type=search] { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
@@ -1985,7 +1991,7 @@ function openGuide() {
     ["No filing yet", "Leads with no public filing (no foreclosure, tax, code or probate record), only owner signals such as absentee, out-of-state, senior or company-owned. Pick it under lead type to see just these."],
     ["Heat map", "Switches pins to a heat layer: brighter areas have more distressed properties. Use it to pick neighborhoods, then switch back to pins to open leads."],
     ["Filters", "Pick a county, lead type, owner signals, auction date, price and minimum score, then tap Show results. With a county picked, Show list searches the whole county, not just the map view."],
-    ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you pick a type too."],
+    ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you tick several types at once too."],
     ["Sort: Nearest to map center", "In the list, sorts leads by distance from the middle of the map. Center the map on yourself (📍) first."],
     ["BAP score", "0 to 100. Higher means more signs the owner may want to sell (auction soon, taxes owed, absentee, inherited, long ownership)."],
     ["Nationwide leads", "For areas BAP's free county data doesn't cover yet. Pulls pre-foreclosure, auction, probate, tax lien and vacant homes for any US county. Each property you save uses one nationwide lead from your plan."],
@@ -3463,12 +3469,25 @@ $("vInbox").onclick = () => setView("inbox");
 const NAT_TYPES = [["pre_foreclosure", "Pre-foreclosure (notice of default / lis pendens)"], ["foreclosure_sale", "Foreclosure auction scheduled"],
   ["probate", "Inherited property (probate)"], ["deceased_owner", "Owner deceased"], ["tax_lien", "Tax lien"], ["vacant", "Vacant"],
   ["absentee", "Absentee owner"], ["out_of_state", "Out-of-state owner"]];
-function natArea() {
+// where to search: a ZIP or "City, ST" typed in the panel, else the 5-digit ZIP in the map search, else the map view
+const NAT_MAX_SPAN = 1.5;   // degrees; the server refuses a bigger map view (keep in step with national-leads)
+function natArea(typed) {
+  const t = String(typed == null ? "" : typed).trim();
+  if (t) {
+    if (/^\d{5}$/.test(t)) return { area: { zip: t }, label: "ZIP " + t };
+    const p = splitPlaceQuery(t);
+    if (p.st && p.name && !/\d/.test(p.name)) {
+      const city = p.name.replace(/\s+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      return { area: { state: p.st, city }, label: city + ", " + p.st };
+    }
+    return { bad: true, label: t };
+  }
   const zip = ($("mapQ").value || "").trim();
   if (/^\d{5}$/.test(zip)) return { area: { zip }, label: "ZIP " + zip };
   if (typeof leadMap !== "undefined" && leadMap && typeof mapReady !== "undefined" && mapReady) {
     const b = leadMap.getBounds();
-    return { area: { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() }, label: "the area on the map" };
+    const area = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    return { area, label: "the area on the map", big: Math.abs(area.east - area.west) > NAT_MAX_SPAN || Math.abs(area.north - area.south) > NAT_MAX_SPAN };
   }
   return null;
 }
@@ -3477,18 +3496,49 @@ async function natCall(body) {
   if (r.error) { let m = r.error.message; try { m = (await r.error.context.json()).error || m; } catch (e) { /* keep */ } return { error: m }; }
   return r.data || {};
 }
+const NAT_PTYPES = [["sfr", "Single family"], ["mf_small", "Duplex to fourplex (2-4 units)"], ["apartments", "Apartments (5+ units)"], ["condo", "Condo or townhome"],
+  ["mobile", "Mobile or manufactured"], ["land", "Land or vacant lot"]];
+// a group of tick boxes; with `anyLabel`, an "any" box is ticked when nothing else is, and ticking it clears the rest
+function natChecks(legend, opts, picked, anyLabel, onChange) {
+  const box = el("div", { class: "natPick" });
+  const any = anyLabel ? el("input", { type: "checkbox", value: "any" }) : null;
+  const items = opts.map(([v, t]) => { const i = el("input", { type: "checkbox", value: v }); i.checked = picked.includes(v); return [i, el("label", {}, i, t)]; });
+  if (any) { any.checked = !items.some(([i]) => i.checked); box.append(el("label", {}, any, anyLabel)); }
+  for (const [, l] of items) box.append(l);
+  const values = () => items.filter(([i]) => i.checked).map(([i]) => i.value);
+  if (any) any.onchange = () => { if (any.checked) items.forEach(([i]) => { i.checked = false; }); else if (!values().length) any.checked = true; onChange(); };
+  for (const [i] of items) i.onchange = () => { if (any) any.checked = !values().length; onChange(); };
+  return { node: el("fieldset", { class: "natGroup" }, el("legend", { text: legend }), box), values };
+}
+// what one search covers, in words, for the line under the boxes
+function natScope(types, ptypes) {
+  if (types.length < 2 && ptypes.length < 2) return "";
+  const lt = types.length === 1 ? "1 lead type" : types.length + " lead types", pt = !ptypes.length ? "any property type" : ptypes.length === 1 ? "1 property type" : ptypes.length + " property types";
+  return "One search covers " + lt + " and " + pt + ". A home that matches more than one is counted and added once.";
+}
 function openNational() {
   const wrap = el("div", { style: "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px", role: "dialog", "aria-modal": "true", "aria-label": "Nationwide leads" });
   const card = el("div", { class: "panel", style: "max-width:460px;width:100%;margin:0;max-height:90vh;overflow:auto" });
   const close = el("button", { type: "button", class: "ghost small", text: "Close" });
   close.onclick = () => wrap.remove();
   wrap.onclick = (e) => { if (e.target === wrap) wrap.remove(); };
-  const where = natArea();
-  const type = el("select", {}, ...NAT_TYPES.map(([v, t]) => el("option", { value: v, text: t })));
-  const ptype = el("select", {}, el("option", { value: "any", text: "Any property type" }),
-    ...[["sfr", "Single family"], ["mf_small", "Duplex to fourplex (2-4 units)"], ["apartments", "Apartments (5+ units)"], ["condo", "Condo or townhome"],
-        ["mobile", "Mobile or manufactured"], ["land", "Land or vacant lot"]].map(([v, t]) => el("option", { value: v, text: t })));
-  { const fp = (filters().ptypes || []).filter((x) => x !== "unknown"); if (fp.length === 1 && [...ptype.options].some((o) => o.value === fp[0])) ptype.value = fp[0]; }
+  const zip0 = ($("mapQ").value || "").trim();
+  const place = el("input", { type: "text", placeholder: "ZIP or City, ST (blank: the map area)", autocomplete: "off", enterkeyhint: "search", value: /^\d{5}$/.test(zip0) ? zip0 : "" });
+  const whereMsg = el("p", { class: "sub", style: "margin:4px 0 0" });
+  let where = natArea(place.value);
+  const showWhere = () => {
+    where = natArea(place.value);
+    whereMsg.textContent = !where ? "Open the map first, or type a ZIP or a city above."
+      : where.bad ? "Type a 5-digit ZIP, or a city and state like Frisco, TX."
+      : where.big ? "The map shows too big an area. Type a ZIP or a city above, or close this and zoom in to a city or county."
+      : "Searching " + where.label + ".";
+    whereMsg.style.color = !where || where.bad || where.big ? "var(--sale)" : "";
+  };
+  const reset = () => { pull.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
+  const fp = (filters().ptypes || []).filter((x) => NAT_PTYPES.some(([v]) => v === x));
+  const types = natChecks("Lead types (tick one or more)", NAT_TYPES, ["pre_foreclosure"], "", () => reset());
+  const ptypes = natChecks("Property types", NAT_PTYPES, fp, "Any property type", () => reset());
+  const scope = el("p", { class: "sub", style: "margin:6px 0 0" });
   const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
     ...[2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n + "+ bedrooms" })));
   beds.value = String(filters().beds || 0);
@@ -3499,23 +3549,33 @@ function openNational() {
   const msg = el("p", { class: "sub", role: "status" });
   const out = el("div");
   card.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Nationwide leads" }), close),
-    el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. " +
-      (where ? "Searching " + where.label + ". Zoom to a city or county, or type a 5-digit ZIP in the map search first." : "Open the map first.") }),
-    el("label", {}, "Lead type", type), el("label", { style: "margin-top:8px" }, "Property type", ptype), el("label", { style: "margin-top:8px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "How many to add", max),
+    el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. Tick as many lead types and property types as you like; one search covers them all." }),
+    el("label", {}, "Where", place), whereMsg,
+    types.node, ptypes.node, scope,
+    el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "How many to add (in total)", max),
     el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, pull), msg, out);
   wrap.append(card); document.body.append(wrap);
   let last = null;
-  type.onchange = ptype.onchange = beds.onchange = () => { pull.classList.add("hidden"); msg.textContent = ""; };
+  showWhere(); reset();
+  place.oninput = () => { showWhere(); reset(); };
+  place.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); check.onclick(); } };
+  beds.onchange = () => reset();
+  const ask = () => ({ types: types.values(), ptypes: ptypes.values(), area: where.area, beds_min: +beds.value || 0 });
+  const ready = () => {
+    if (!where || where.bad || where.big) { showWhere(); msg.textContent = whereMsg.textContent; return false; }
+    if (!types.values().length) { msg.textContent = "Tick at least one lead type."; return false; }
+    return true;
+  };
   check.onclick = async () => {
-    if (!where) { msg.textContent = "Open the map first."; return; }
+    if (!ready()) return;
     check.disabled = true; msg.textContent = "Checking…"; out.textContent = "";
-    const r = await natCall({ mode: "count", type: type.value, area: where.area, ptype: ptype.value, beds_min: +beds.value || 0 });
+    const r = await natCall({ mode: "count", ...ask() });
     check.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: no real search was run."; return; }
     last = r;
     const n = Math.min(Number(r.count) || 0, Number(max.value));
-    msg.textContent = (Number(r.count) || 0).toLocaleString("en-US") + " found in " + where.label + (r.cached ? " (checked earlier today)" : "") + "." + (r.note ? " " + r.note : "") +
+    msg.textContent = (Number(r.count) || 0).toLocaleString("en-US") + " found in " + where.label + (types.values().length > 1 || ptypes.values().length > 1 ? " across your picks" : "") + (r.cached ? " (checked earlier today)" : "") + "." + (r.note ? " " + r.note : "") +
       (n ? " Adding " + n + (r.exempt ? " costs nothing (your account is exempt)."
         : Math.min(n, Number(r.included_left) || 0) >= n ? " is included in your plan (" + Number(r.included_left) + " nationwide leads left this month)."
         : (Number(r.included_left) > 0 ? ": " + Number(r.included_left) + " included in your plan, the other " + (n - Number(r.included_left)) : " costs") +
@@ -3524,8 +3584,9 @@ function openNational() {
   };
   max.onchange = () => { if (last) check.onclick(); };
   pull.onclick = async () => {
+    if (!ready()) return;
     pull.disabled = true; msg.textContent = "Adding properties…";
-    const r = await natCall({ mode: "pull", type: type.value, area: where.area, max: Number(max.value), ptype: ptype.value, beds_min: +beds.value || 0 });
+    const r = await natCall({ mode: "pull", ...ask(), max: Number(max.value) });
     pull.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: nothing was added or charged."; return; }
