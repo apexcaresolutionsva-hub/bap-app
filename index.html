@@ -5401,11 +5401,30 @@ async function blitzRun(facts, plan, o) {
   const has = (k) => plan.rows.find((p) => p.key === k && p.go.length);
   const lines = [], say = o.say || (() => {});
   const errOf = async (r) => { let m = r.error.message; try { m = (await r.error.context.json()).error || m; } catch (e) { /* generic */ } return m; };
-  const each = async (k, label, fn) => {
+  // par > 1 runs that many leads at once (Dec 3 2026: AI summaries took ~30 s each, one after another; 6 leads took 3 minutes)
+  const each = async (k, label, fn, par) => {
     const p = has(k); if (!p) return;
-    let ok = 0, bad = 0, why = "";
-    for (const f of p.go) { say(label + " " + (ok + bad + 1) + " of " + p.go.length + "…"); try { const r = await fn(f); if (r && r.error) { bad++; why = why || await errOf(r); } else ok++; } catch (e) { bad++; why = why || String(e.message || e); } }
+    let ok = 0, bad = 0, why = "", next = 0;
+    const total = p.go.length, c = Math.max(1, Math.min(par || 1, total));
+    const one = async (f) => { try { const r = await fn(f); if (r && r.error) { bad++; why = why || await errOf(r); } else ok++; } catch (e) { bad++; why = why || String(e.message || e); } };
+    if (c === 1) { for (const f of p.go) { say(label + " " + (ok + bad + 1) + " of " + total + "…"); await one(f); } }
+    else {
+      say(label + ": working on all " + total + (c < total ? ", " + c + " at a time" : "") + "…");
+      const worker = async () => { while (next < total) { const f = p.go[next++]; await one(f); say(label + ": " + (ok + bad) + " of " + total + " done…"); } };
+      await Promise.all(Array.from({ length: c }, worker));
+    }
     lines.push(p.label + ": " + ok + " done" + (bad ? ", " + bad + " didn't (" + why + ")" : "") + ".");
+  };
+  // AI summaries run 6 at a time when the member's credits (or included analyses) cover the whole group; otherwise one at
+  // a time as before, so the server's credit check still stops them when the balance runs out
+  const aiPar = async (count) => {
+    try {
+      const { data: cc } = await sb.rpc("credit_check", { p_key: "ai_analysis" });
+      if (!cc || typeof cc !== "object") return 1;
+      const price = Number(cc.price);
+      if (cc.exempt || !(price > 0)) return 6;
+      return Number(cc.included_left || 0) + Math.floor(Number(cc.balance || 0) / price) >= count ? 6 : 1;
+    } catch (e) { return 1; }
   };
   await each("valuation", "Value and comps", (f) => sb.functions.invoke("valuation", { body: { property_id: f.property_id } }));
   await each("skiptrace", "Skip trace", (f) => sb.functions.invoke("skiptrace", { body: { lead_id: f.lead_id, force: false } }));
@@ -5423,7 +5442,8 @@ async function blitzRun(facts, plan, o) {
   };
   await mail("letter", "letter", "blitz_letter");
   await mail("postcard", o.size || "postcard_6x9", "blitz_postcard");
-  await each("ai", "AI summary", (f) => sb.functions.invoke("ai-analysis", { body: { lead_id: f.lead_id, lookups: false } }));
+  if (has("ai")) await each("ai", "AI summary", (f) => sb.functions.invoke("ai-analysis", { body: { lead_id: f.lead_id, lookups: false } }),
+    await aiPar(has("ai").go.length));
   // texts go only to phones with permission on file, read again after the skip trace; the server checks again before queuing
   if (has("text")) {
     const p = has("text"), go = facts.filter((f) => !f.ws && f.textable && p.go.some((g) => g.lead_id === f.lead_id));
