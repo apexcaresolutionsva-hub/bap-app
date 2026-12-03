@@ -713,7 +713,12 @@ const SUPABASE_KEY = "sb_publishable_qyI3EzhYghqCmRnhu41ucg_lhzhufqt";   // publ
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 /* ---------- PRACTICE MODE (sandbox): try every task; reads are real, nothing is saved, sent or charged ---------- */
 const PRACTICE = (() => { try { return location.hash === "#practice" || location.hash === "#demo" || sessionStorage.getItem("bapPractice") === "1"; } catch (e) { return location.hash === "#practice" || location.hash === "#demo"; } })();
-const PRACTICE_READS = new Set(["lead_map", "lead_search", "lead_facets", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
+// Every call NOT in this list is faked in practice mode and answers { ok: true }, so a read left out shows nothing: in Dec 2026 the
+// map's filter counts showed 0 with every box locked (lead_facets_view) and Account > Your counties vanished (my_county_preview).
+// Only add read-only database functions (STABLE in Postgres, so they can't change anything). tests/practice-reads.test.mjs makes
+// every new sb.rpc call be sorted into this list or the simulated one.
+const PRACTICE_READS = new Set(["lead_map", "lead_search", "lead_facets", "lead_facets_view", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
+  "lead_filters_supported", "lead_at_address", "nearest_address", "my_county_preview", "my_mail_proposals",
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
   "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread"]);
