@@ -669,6 +669,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="panel" id="acctSign" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctMailing" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
   <div class="panel" id="acctHelp" style="margin-bottom:12px">
     <h3 style="margin:0 0 6px">Help &amp; legal</h3>
@@ -3165,6 +3166,7 @@ async function renderAccount() {
   alertsToggle(box, user.id);
   countiesPanel(user.id);
   outreachPanel();
+  mailingPanel(user.id);
   ambassadorPanels(box);
   loadBilling();
 }
@@ -5239,9 +5241,15 @@ async function previewPiece(propertyId, pieceVal, msg, setup, offer) {
     setup.append(fr); fr.srcdoc = html; fr.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
-// first time: collect the return address and the phone number printed on the piece (never default to BAP's own), then after(saved)
-function mailSetupForm(setup, msg, mo, pieceVal, after) {
-  setup.textContent = "";
+// state as the 2-letter Postal Service code: "Texas", "TEXAS", "tx." all become "TX", anything else "" (Dec 3 2026: a typed "TEXAS" went on the card)
+function mailState(v) {
+  const t = String(v || "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (t.length === 2) return Object.values(US_STATES).includes(t.toUpperCase()) ? t.toUpperCase() : "";
+  return US_STATES[t] || "";
+}
+const MAIL_PIECES = [["postcard_6x9", "6x9 postcard"], ["postcard_4x6", "4x6 postcard"], ["letter", "Letter"]];
+// the return-address boxes, prefilled from what's saved, else from My business; read() checks them and returns the row, or an error
+function mailAddressFields(mo, withPiece) {
   const box = {};
   const f = (k, label, val, ph) => el("label", {}, label, box[k] = el("input", { value: val || "", placeholder: ph || "" }));
   const m = mo || {}; const b = bizCache || {};
@@ -5249,23 +5257,82 @@ function mailSetupForm(setup, msg, mo, pieceVal, after) {
   const ad = String(b.address || "").split(",").map((x) => x.trim()).filter(Boolean);
   const zipSt = ad.length >= 3 ? (ad[ad.length - 1].match(/^([A-Za-z]{2})\s+(\d{5})/) || []) : [];
   const pre = { name: m.return_name || b.signer_name, phone: m.callback_phone || b.phone,
-    line1: m.return_line1 || (ad.length >= 3 ? ad[0] : ""), city: m.return_city || (ad.length >= 3 ? ad[ad.length - 2] : ""),
-    state: m.return_state || zipSt[1] || "", zip: m.return_zip || zipSt[2] || "" };
-  setup.append(el("p", { class: "note", text: "One-time setup: this goes on every piece you mail." }),
-    el("div", { class: "grid4" }, f("name", "Your name (signs the card)", pre.name), f("phone", "Call/text number on the card", pre.phone, "(555) 555-5555"),
-      f("line1", "Return street address", pre.line1), f("city", "City", pre.city), f("state", "State", pre.state, "TX"), f("zip", "ZIP", pre.zip)));
+    line1: m.return_line1 || (ad.length >= 3 ? ad[0] : ""), line2: m.return_line2 || "", city: m.return_city || (ad.length >= 3 ? ad[ad.length - 2] : ""),
+    state: mailState(m.return_state) || m.return_state || zipSt[1] || "", zip: m.return_zip || zipSt[2] || "" };
+  const grid = el("div", { class: "grid4" }, f("name", "Your name (signs the card)", pre.name), f("phone", "Call/text number on the card", pre.phone, "(555) 555-5555"),
+    f("line1", "Return street address", pre.line1), f("line2", "Apt, suite or unit (optional)", pre.line2, "Ste 204"),
+    f("city", "City", pre.city), f("state", "State", pre.state, "TX"), f("zip", "ZIP", pre.zip, "75201"));
+  if (withPiece) {
+    box.piece = el("select", {});
+    for (const [v, t] of MAIL_PIECES) { const o = el("option", { value: v, text: t }); if (v === (m.default_piece || "postcard_6x9")) o.selected = true; box.piece.append(o); }
+    grid.append(el("label", {}, "Usual piece", box.piece));
+  }
+  const note = el("p", { class: "sub", style: "margin:0 0 8px", text: "Use an address the Postal Service already knows. A brand-new home or building may not be in its records yet, and mail with an unknown return address is rejected. If that happens, use a PO box or an older address." });
+  const read = () => {
+    const v = (k) => box[k].value.trim();
+    if (!v("name") || !v("phone") || !v("line1") || !v("city") || !v("state") || !v("zip")) return { error: "Fill in every box except apt or suite." };
+    const st = mailState(v("state"));
+    if (!st) return { error: "Enter the state as its 2-letter code, like TX." };
+    if (!/^\d{5}(-?\d{4})?$/.test(v("zip"))) return { error: "Enter a 5-digit ZIP, like 75201." };
+    if (v("phone").replace(/\D/g, "").length < 10) return { error: "Enter the full 10-digit call/text number." };
+    box.state.value = st;
+    return { row: { return_name: v("name"), callback_phone: v("phone"), return_line1: v("line1"), return_line2: v("line2") || null,
+      return_city: v("city"), return_state: st, return_zip: v("zip"), ...(box.piece ? { default_piece: box.piece.value } : {}) } };
+  };
+  return { grid, note, read };
+}
+const mailSaveErr = (e) => /row-level|policy/i.test(e.message) ? "Only your team's owner or admin can change the mailing setup." : "Couldn't save: " + e.message;
+// first time: collect the return address and the phone number printed on the piece (never default to BAP's own), then after(saved)
+function mailSetupForm(setup, msg, mo, pieceVal, after) {
+  setup.textContent = "";
+  const m = mo || {};
+  const fm = mailAddressFields(m, false);
+  setup.append(el("p", { class: "note", text: "One-time setup: this goes on every piece you mail. You can change it any time in Account > Mailing setup." }), fm.note, fm.grid);
   const ok = el("button", { class: "primary small", type: "button", text: "Save and mail it" });
   setup.append(ok);
   msg.textContent = "Fill in the setup below first.";
   setup.scrollIntoView({ behavior: "smooth", block: "start" });
   ok.onclick = async () => {
-    const v = (k) => box[k].value.trim();
-    if (!v("name") || !v("phone") || !v("line1") || !v("city") || !v("state") || !v("zip")) { msg.textContent = "Fill in every box first."; return; }
+    const x = fm.read(); if (x.error) { msg.textContent = x.error; return; }
     const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single();
-    const r = await sb.from("org_mailing").upsert({ org_id: mem.org_id, enabled: true, practice_mode: false, return_name: v("name"), callback_phone: v("phone"),
-      return_line1: v("line1"), return_city: v("city"), return_state: v("state").toUpperCase(), return_zip: v("zip"), default_piece: pieceVal }).select().single();
-    if (r.error) { msg.textContent = /row-level|policy/i.test(r.error.message) ? "Only your team's owner or admin can set up mail." : "Couldn't save: " + r.error.message; return; }
+    const r = await sb.from("org_mailing").upsert({ org_id: mem.org_id, enabled: true, practice_mode: false, ...x.row, default_piece: pieceVal, updated_at: new Date().toISOString() }).select().single();
+    if (r.error) { msg.textContent = mailSaveErr(r.error); return; }
     setup.textContent = ""; await after(Object.assign(m, r.data));
+  };
+}
+// Account > Mailing setup: see and change the return name, phone, address and usual piece any time (Dec 3 2026).
+// Before this, the setup form only showed until the first save, so a wrong or rejected address could never be fixed.
+async function mailingPanel(uid, savedNote) {
+  const host = $("acctMailing"); if (!host) return;
+  if (PRACTICE || DEMO) { host.classList.add("hidden"); return; }
+  const [{ data: mem }, { data: mo, error }] = await Promise.all([
+    sb.from("org_members").select("org_id, role").eq("user_id", uid).limit(1).maybeSingle(),
+    sb.from("org_mailing").select("*").maybeSingle(), biz()]);
+  if (error || !mem) { host.classList.add("hidden"); return; }
+  host.classList.remove("hidden"); host.textContent = "";
+  const canEdit = mem.role === "owner" || mem.role === "admin";
+  host.append(el("h3", { style: "margin:0 0 6px", text: "Mailing setup" }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "The name, phone number and return address printed on every postcard and letter you mail. Changes apply to pieces that haven't been printed yet." }));
+  if (!canEdit) {
+    const m = mo || {};
+    host.append(el("p", { class: "sub", text: m.return_line1 ? [m.return_name, m.callback_phone, [m.return_line1, m.return_line2].filter(Boolean).join(" "), [m.return_city, m.return_state, m.return_zip].filter(Boolean).join(" ")].filter(Boolean).join(" · ") : "Not set up yet." }),
+      el("p", { class: "sub", text: "Only your company's owner or an admin can change it." }));
+    return;
+  }
+  const fm = mailAddressFields(mo, true);
+  const msg = el("span", { class: "sub", role: "status", text: savedNote || "" });
+  const save = el("button", { class: "primary small", type: "button", text: "Save mailing setup" });
+  host.append(fm.note, fm.grid, el("div", { class: "row2", style: "gap:8px" }, save, msg));
+  save.onclick = async () => {
+    const x = fm.read(); if (x.error) { msg.className = "msg err"; msg.textContent = x.error; return; }
+    save.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
+    const row = { ...x.row, updated_at: new Date().toISOString() };
+    const r = mo ? await sb.from("org_mailing").update(row).eq("org_id", mo.org_id).select().single()
+      : await sb.from("org_mailing").insert({ org_id: mem.org_id, enabled: true, practice_mode: false, ...row }).select().single();
+    save.disabled = false;
+    if (r.error) { msg.className = "msg err"; msg.textContent = mailSaveErr(r.error); return; }
+    if (!r.data) { msg.className = "msg err"; msg.textContent = "Couldn't save. Try again."; return; }
+    await mailingPanel(uid, "Saved. Your next pieces print with this.");   // redraw from what was saved
   };
 }
 /* ---------- Work this lead: the blitz menu, for one lead or every checked lead ---------- */
