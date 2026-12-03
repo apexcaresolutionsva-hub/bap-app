@@ -83,6 +83,40 @@ test("Run goes in order: research, skip trace, a fresh read, mail, then texts on
   assert.ok(res.lines.some((l) => /no phone with permission to text/.test(l)));
 });
 
+// Dec 3 2026 ask: "do what you gotta do to shorten that time" (6 AI summaries took 3 minutes, one after another)
+function aiRun(cc, n) {
+  let live = 0, peak = 0;
+  const calls = [];
+  const sb = {
+    rpc: async (name) => { calls.push(name); return { data: name === "credit_check" ? cc : {} }; },
+    functions: { invoke: async (name, o) => { calls.push(name); live++; peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 20)); live--; return o.body.lead_id === "L2" ? { error: { message: "boom" } } : { data: {} }; } },
+  };
+  const fn = new Function("sb", "blitzFacts", src + "\nreturn { blitzPlan, blitzRun };");
+  const m = fn(sb, async (rows) => rows);
+  const facts = Array.from({ length: n }, (_, i) => F({ id: i + 1 }));
+  const said = [];
+  return m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai"]), PRICES), { say: (t) => said.push(t) }).then((res) => ({ res, peak, calls, said }));
+}
+
+test("a group's AI summaries run side by side, 6 at a time, when credits cover them all, and the count stays right", async () => {
+  const { res, peak, calls, said } = await aiRun({ ok: true, price: 1, balance: 20, included_left: 0, exempt: false }, 8);
+  assert.equal(peak, 6);
+  assert.equal(calls.filter((c) => c === "ai-analysis").length, 8);                 // each lead once, no more
+  assert.ok(res.lines.includes("AI deal summary: 7 done, 1 didn't (boom)."), res.lines.join(" | "));
+  assert.equal(said[said.length - 1], "AI summary: 8 of 8 done…");
+  const six = await aiRun({ ok: true, price: 1, balance: 0, included_left: 6, exempt: false }, 6);
+  assert.equal(six.peak, 6);                                                        // included analyses count too
+});
+
+test("when the balance can't cover the whole group, AI summaries go one at a time as before", async () => {
+  const { peak, said } = await aiRun({ ok: true, price: 1, balance: 3, included_left: 1, exempt: false }, 6);
+  assert.equal(peak, 1);
+  assert.equal(said[0], "AI summary 1 of 6…");
+  assert.equal((await aiRun(null, 3)).peak, 1);                                      // no answer from the check: one at a time
+  assert.equal((await aiRun({ exempt: true, price: 1, balance: 0 }, 3)).peak, 3);    // billing-exempt accounts
+});
+
 test("Run with nothing to text and no mail picked mails and texts nothing", async () => {
   const m = load();
   const facts = [F({ id: 1 })];
