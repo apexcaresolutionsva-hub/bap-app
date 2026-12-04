@@ -435,6 +435,7 @@ tbody tr:last-child td { border-bottom: 0; }
     <button class="primary" id="authBtn" type="submit">Sign in</button>
   </form>
   <p class="msg" id="authMsg" role="status"></p>
+  <p class="note hidden" id="authResendRow"><button class="link" id="authResend" type="button">Resend confirmation email</button></p>
   <p class="note"><button class="link" id="authForgot" type="button">Forgot your password?</button></p>
   <p class="note"><button class="link" id="authSwap" type="button">Create an account instead</button></p>
   <p class="note" style="font-size:.85rem">By creating an account or signing in, you confirm you are 18 or older and agree to BAP's <a href="/terms/" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>
@@ -1184,8 +1185,10 @@ $("authSwap").onclick = () => {
   $("authBtn").textContent = signUp ? "Create account" : "Sign in";
   $("authSwap").textContent = signUp ? "I already have an account" : "Create an account instead"; $("authForgot").classList.toggle("hidden", signUp);
   $("password").autocomplete = signUp ? "new-password" : "current-password";
-  $("authMsg").textContent = "";
+  $("authMsg").textContent = ""; showResend(false);
 };
+function showResend(on) { $("authResendRow").classList.toggle("hidden", !on); }
+const notConfirmed = (err) => !!err && (err.code === "email_not_confirmed" || /not confirmed/i.test(err.message || ""));
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
   const email = $("email").value.trim(), password = $("password").value;
@@ -1193,9 +1196,24 @@ $("authForm").onsubmit = async (e) => {
   const res = signUp
     ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: (() => { try { const x = JSON.parse(localStorage.getItem("bapAttr") || "null"); return x ? { bap_attr: x } : {}; } catch (e) { return {}; } })() } })
     : await sb.auth.signInWithPassword({ email, password });
+  if (notConfirmed(res.error)) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Your email isn't confirmed yet. Tap the link in the email we sent you (check spam too), or tap Resend confirmation email below."; showResend(true); return; }
   if (res.error) { $("authMsg").className = "msg err"; $("authMsg").textContent = res.error.message; return; }
-  if (signUp && !res.data.session) { $("authMsg").textContent = "Check your email for a confirmation link, then sign in here."; return; }
-  $("authMsg").textContent = "";
+  if (signUp && !res.data.session) { $("authMsg").textContent = "Check your email for a confirmation link (and your spam folder), then sign in here."; showResend(true); return; }
+  $("authMsg").textContent = ""; showResend(false);
+};
+$("authResend").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Resend confirmation email."; return; }
+  $("authResend").disabled = true;
+  $("authMsg").className = "msg"; $("authMsg").textContent = "Sending…";
+  const { error } = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } });
+  setTimeout(() => { $("authResend").disabled = false; }, 30000);
+  if (error) {
+    $("authMsg").className = "msg err";
+    $("authMsg").textContent = error.status === 429 || /rate|seconds/i.test(error.message || "") ? "We just sent one. Wait a minute, then try again." : error.message;
+    return;
+  }
+  $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
 $("signout").onclick = () => { shownFor = null; sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
