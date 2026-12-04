@@ -301,6 +301,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.tax_sale { background: var(--sale-bg); color: var(--sale); }
 .chip.tax_lien { background: var(--tax-bg); color: var(--tax); }
 .chip.unsafe_structure { background: var(--sale-bg); color: var(--sale); }
+.chip.land_purchase { background: #dcfce7; color: #15803d; }
 .countdown { font-weight: 700; color: var(--sale); white-space: nowrap; }
 .countdown.later { color: var(--ink); font-weight: 600; }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
@@ -721,7 +722,7 @@ const PRACTICE_READS = new Set(["lead_map", "lead_search", "lead_facets", "lead_
   "lead_filters_supported", "lead_at_address", "nearest_address", "my_county_preview", "my_mail_proposals",
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
-  "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread"]);
+  "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread", "land_buyer_counties"]);
 function practiceToast(text) {
   let t = document.getElementById("practiceToast");
   if (!t) { t = document.createElement("div"); t.id = "practiceToast"; t.setAttribute("role", "status");
@@ -1096,6 +1097,7 @@ const KINDS = {
   pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale", tax_delinquent: "Tax delinquent",
   tax_sale: "Tax sale", tax_lien: "Tax lien", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
   unsafe_structure: "Unsafe / condemned building",
+  land_purchase: "Recent land buyer",
   other: "Unregistered rental", obituary_no_probate: "Owner deceased",
   owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
@@ -1775,7 +1777,7 @@ async function renderPublicDeal(slug) {
 
 /* ---------- map-first leads (PropStream / Zillow pattern) ---------- */
 const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf", tax_lien: "#be185d",
-  code_violation: "#2a78d6", unsafe_structure: "#9a3412", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
+  code_violation: "#2a78d6", unsafe_structure: "#9a3412", land_purchase: "#15803d", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
 const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
@@ -2918,6 +2920,8 @@ async function openDetail(id) {
     if (f.verify) row("Note", f.verify);
     row("Source", e.source);
     const ev = el("div", { class: "event" }, el("h3", { text: KINDS[e.kind] || e.kind }), dl);
+    if (e.kind === "land_purchase") ev.append(el("p", { class: "note", text: "Someone just bought this lot or acreage, and nothing is built on it yet. "
+      + "New land owners often need a builder. The owner shown is the buyer, from the county appraisal district's records, which can run a few weeks behind the deed." }));
     if (e.kind === "unsafe_structure") ev.append(el("p", { class: "note", text: "The city has found this building unsafe, condemned it or ordered it repaired or torn down. "
       + "Owners facing repair orders, court dates or demolition costs are often ready to sell. Check the city's case before you make an offer." }));
     if (e.kind === "tax_lien") ev.append(el("p", { class: "note", text: "A tax lien sale sells the unpaid tax, not the house. "
@@ -3204,7 +3208,11 @@ async function countiesPanel(uid) {
   host.append(el("h3", { style: "margin:0 0 6px", text: "Your counties" }),
     el("p", { class: "sub", style: "margin:0 0 10px", text: "Pick the counties you buy in. BAP emails you once a day with the new filings there, sale dates first. Any member can pick any county, and BAP won't mail an owner another member mailed in the last 90 days." }));
 
-  // the counties you watch
+  // the counties you watch. Land buyer emails (Dec 2026, for builders): a switch on counties BAP has land buyers for.
+  const [{ data: lbc }, { data: lbOn }] = await Promise.all([sb.rpc("land_buyer_counties"),
+    sb.from("county_watch").select("state, county, land_buyers").eq("user_id", uid)]);
+  const lbHas = new Set((lbc || []).map((c) => c.state + "|" + c.county));
+  const lbMine = new Set((lbOn || []).filter((c) => c.land_buyers).map((c) => c.state + "|" + c.county));
   const list = el("div");
   for (const r of rows || []) {
     const line = el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 8px" },
@@ -3216,6 +3224,17 @@ async function countiesPanel(uid) {
       if (r2.error) return say(rpcErr(r2), true); countiesPanel(uid);
     };
     line.append(stop); list.append(line);
+    if (lbHas.has(r.state + "|" + r.county)) {
+      const id = "lb_" + (r.state + r.county).replace(/\W/g, "");
+      const sw = el("input", { type: "checkbox", id }); sw.checked = lbMine.has(r.state + "|" + r.county);
+      sw.onchange = async () => {
+        const r2 = await sb.rpc("set_land_buyer_alert", { p_state: r.state, p_county: r.county, p_on: sw.checked });
+        if (r2.error) { sw.checked = !sw.checked; return say(rpcErr(r2), true); }
+        say(sw.checked ? "You'll get an email on days when someone buys land in " + r.county + " County." : "Land buyer emails off for " + r.county + " County.");
+      };
+      list.append(el("div", { style: "display:flex;gap:6px;align-items:center;margin:-4px 0 10px 2px" }, sw,
+        el("label", { for: id, class: "sub", text: "Email me new land buyers here (people who just bought a lot or acreage, for builders)" })));
+    }
   }
   if (!(rows || []).length) list.append(el("p", { class: "empty", text: "No counties yet. Add the first one below." }));
   host.append(list);
