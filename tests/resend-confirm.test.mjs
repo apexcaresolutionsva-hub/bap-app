@@ -23,6 +23,22 @@ test("notConfirmed spots Supabase's unconfirmed-email error and nothing else", (
 test("the resend button asks Supabase for a new sign-up email for the typed address", () => {
   const a = html.indexOf('$("authResend").onclick'); assert.ok(a > 0);
   const body = html.slice(a, html.indexOf("\n};", a));
-  assert.match(body, /sb\.auth\.resend\(\{ type: "signup", email/);
-  assert.match(html, /notConfirmed\(res\.error\)\) \{[^\n]*showResend\(true\)/);
+  assert.match(body, /resendConfirm\(email\)/);
+  assert.match(html, /async function resendConfirm\(email\) \{ return sb\.auth\.resend\(\{ type: "signup", email/);
+});
+
+test("signing in with the right password but an unconfirmed email sends a fresh link straight away", () => {
+  const a = html.indexOf("if (notConfirmed(res.error)) {"); assert.ok(a > 0);
+  const body = html.slice(a, html.indexOf("\n  }", a));
+  assert.match(body, /showResend\(true\)/);
+  assert.match(body, /await resendConfirm\(email\)/);
+});
+
+test("an expired confirmation link lands on a clear message with the resend button", () => {
+  assert.ok(html.indexOf("let authLinkErr") < html.indexOf("window.supabase.createClient"), "read the hash before Supabase clears it");
+  assert.match(html, /function showAuth\(\) \{ showLinkErr\(\);/);
+  const a = html.indexOf("function showLinkErr()");
+  const body = html.slice(a, html.indexOf("\n}\n", a));
+  assert.match(body, /otp_expired/);
+  assert.match(body, /showResend\(true\)/);
 });
