@@ -712,6 +712,8 @@ tbody tr:last-child td { border-bottom: 0; }
 <script>
 const SUPABASE_URL = "https://rpcdrgzcaarggupctede.supabase.co";
 const SUPABASE_KEY = "sb_publishable_qyI3EzhYghqCmRnhu41ucg_lhzhufqt";   // publishable: safe in a browser, data protected by row-level security
+// A confirmation link that's expired or already used comes back as #error_code=otp_expired (read it before Supabase clears the hash)
+let authLinkErr = (() => { try { const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search); const c = h.get("error_code") || q.get("error_code"), d = h.get("error_description") || q.get("error_description"); return c || d ? { code: c || "", desc: d || "" } : null; } catch (e) { return null; } })();
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 /* ---------- PRACTICE MODE (sandbox): try every task; reads are real, nothing is saved, sent or charged ---------- */
 const PRACTICE = (() => { try { return location.hash === "#practice" || location.hash === "#demo" || sessionStorage.getItem("bapPractice") === "1"; } catch (e) { return location.hash === "#practice" || location.hash === "#demo"; } })();
@@ -1124,7 +1126,7 @@ let state = { page: 0, total: 0, rows: [] };
 let signUp = false;
 
 /* ---------- auth ---------- */
-function showAuth() { $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("who").textContent = ""; }
+function showAuth() { showLinkErr(); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("who").textContent = ""; }
 let shownFor = null;
 // first-touch marketing attribution: which post / ad / site brought this person (stored once per company)
 (function captureAttr() {
@@ -1188,6 +1190,18 @@ $("authSwap").onclick = () => {
   $("authMsg").textContent = ""; showResend(false);
 };
 function showResend(on) { $("authResendRow").classList.toggle("hidden", !on); }
+function showLinkErr() {
+  if (!authLinkErr) return;
+  const expired = /otp_expired|expired|invalid/i.test(authLinkErr.code + " " + authLinkErr.desc);
+  $("authMsg").className = "msg err";
+  $("authMsg").textContent = expired
+    ? "That email link has expired or was already used. Type your email and password and tap Sign in, and we'll send you a fresh confirmation link right away."
+    : "That email link didn't work (" + (authLinkErr.desc || authLinkErr.code) + "). Type your email and password and tap Sign in, or tap Resend confirmation email.";
+  showResend(true);
+  authLinkErr = null;
+  try { history.replaceState(history.state, "", location.pathname); } catch (e) { /* ignore */ }
+}
+async function resendConfirm(email) { return sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } }); }
 const notConfirmed = (err) => !!err && (err.code === "email_not_confirmed" || /not confirmed/i.test(err.message || ""));
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -1196,7 +1210,16 @@ $("authForm").onsubmit = async (e) => {
   const res = signUp
     ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: (() => { try { const x = JSON.parse(localStorage.getItem("bapAttr") || "null"); return x ? { bap_attr: x } : {}; } catch (e) { return {}; } })() } })
     : await sb.auth.signInWithPassword({ email, password });
-  if (notConfirmed(res.error)) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Your email isn't confirmed yet. Tap the link in the email we sent you (check spam too), or tap Resend confirmation email below."; showResend(true); return; }
+  if (notConfirmed(res.error)) {
+    // Right password, unconfirmed email: send a fresh link now so an expired or lost one never locks anyone out
+    showResend(true);
+    const { error: rErr } = await resendConfirm(email);
+    $("authMsg").className = "msg err";
+    $("authMsg").textContent = rErr
+      ? "Your email isn't confirmed yet. Tap the link in the email we sent you (check spam too), or tap Resend confirmation email below in a minute."
+      : "Your email isn't confirmed yet, so we just sent a fresh confirmation link to " + email + ". Open it (check spam too), tap the link, then sign in here.";
+    return;
+  }
   if (res.error) { $("authMsg").className = "msg err"; $("authMsg").textContent = res.error.message; return; }
   if (signUp && !res.data.session) { $("authMsg").textContent = "Check your email for a confirmation link (and your spam folder), then sign in here."; showResend(true); return; }
   $("authMsg").textContent = ""; showResend(false);
@@ -1206,7 +1229,7 @@ $("authResend").onclick = async () => {
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Resend confirmation email."; return; }
   $("authResend").disabled = true;
   $("authMsg").className = "msg"; $("authMsg").textContent = "Sending…";
-  const { error } = await sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } });
+  const { error } = await resendConfirm(email);
   setTimeout(() => { $("authResend").disabled = false; }, 30000);
   if (error) {
     $("authMsg").className = "msg err";
