@@ -903,6 +903,8 @@ function tourOffer(user) {
   try { if (localStorage.getItem("bapTourDone") === "1") return; } catch (e) { return; }
   const made = user && user.created_at ? new Date(user.created_at).getTime() : 0;
   if (!made || Date.now() - made > 14 * 86400e3 || document.querySelector(".demo-tour")) return;
+  const ask = document.getElementById("goalAsk");   // the "What do you want to do?" screen comes first, if it's showing
+  if (ask && !ask.classList.contains("hidden")) { setTimeout(() => tourOffer(user), 2000); return; }
   const done = () => { try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } tourOfferClose(); };
   const start = el("button", { class: "primary small", type: "button", text: "Show me around" });
   start.onclick = () => { done(); memberTour(0); };
