@@ -422,6 +422,7 @@ tbody tr:last-child td { border-bottom: 0; }
   </nav>
   <span class="spacer"></span>
   <span class="who" id="who"></span>
+  <button id="tourBtn" class="hidden" type="button" title="A quick tour of where everything is in BAP">Tour</button>
   <button id="practiceBtn" class="hidden" type="button" title="Try every task safely: nothing is saved, sent or charged">Practice mode</button>
   <button id="signout" class="hidden" type="button">Sign out</button>
 </header>
@@ -840,14 +841,15 @@ const DEMO_STEPS = [
   { view: "buy", target: "vBuy", title: "Buyers and contracts",
     text: "Match deals to your cash buyers, publish a shareable deal page, and generate state-specific contracts with the required disclosures." },
 ];
-function demoTour(i = 0) {
+function demoTour(i = 0, steps = DEMO_STEPS) {
   document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
-  const step = DEMO_STEPS[i];
+  const step = steps[i];
   const card = document.createElement("div");
   card.className = "demo-tour"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", "BAP demo tour");
   card.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(440px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)";
   const h = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
   const btn = (x, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = x; b.onclick = fn; return b; };
+  if (!step && steps !== DEMO_STEPS) { try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } return; }   // member tour: just close
   if (!step) {
     card.append(h("b", "That's BAP.", "font-size:18px"),
       h("p", "Find distressed properties, reach owners, run the numbers, and line up lenders, contractors and buyers in one app. BAP is still being built, so more is on the way.", "margin:8px 0"));
@@ -859,22 +861,111 @@ function demoTour(i = 0) {
   }
   if (step.view && typeof setView === "function") setView(step.view);
   setTimeout(() => {
-    const t = document.getElementById(step.target);
+    let t = document.getElementById(step.target);
+    if (t && !t.offsetParent && step.alt) t = document.getElementById(step.alt);   // phones: a tab tucked under More
     if (t) {
       t.scrollIntoView({ block: "center", behavior: "smooth" });
       const r = t.getBoundingClientRect(); const ring = document.createElement("div"); ring.className = "demo-ring";
       ring.style.cssText = `position:fixed;z-index:10000;pointer-events:none;border:3px solid #b8860b;border-radius:10px;box-shadow:0 0 0 4000px rgba(0,0,0,.25);left:${Math.max(4, r.left - 6)}px;top:${Math.max(4, r.top - 6)}px;width:${Math.min(innerWidth - 8, r.width + 12)}px;height:${Math.min(innerHeight * .6, r.height + 12)}px`;
       document.body.append(ring);
+      if (r.top > innerHeight / 2) { card.style.bottom = "auto"; card.style.top = "calc(env(safe-area-inset-top, 0px) + 64px)"; }   // keep the card off a bottom tab bar
     }
   }, 350);
-  card.append(h("div", "Step " + (i + 1) + " of " + DEMO_STEPS.length, "font-size:12px;opacity:.7"), h("b", step.title, "display:block;font-size:17px;margin:2px 0 6px"), h("p", step.text, "margin:0 0 12px"));
+  card.append(h("div", "Step " + (i + 1) + " of " + steps.length, "font-size:12px;opacity:.7"), h("b", step.title, "display:block;font-size:17px;margin:2px 0 6px"), h("p", step.text, "margin:0 0 12px"));
   const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;justify-content:space-between";
-  row.append(btn("Skip tour", "link", () => { document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove()); }),
+  row.append(btn("Skip tour", "link", () => { document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
+    if (steps !== DEMO_STEPS) try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } }),
     h("span", ""));
   const nav = document.createElement("div"); nav.style.cssText = "display:flex;gap:8px";
-  if (i > 0) nav.append(btn("Back", "ghost small", () => demoTour(i - 1)));
-  nav.append(btn(i === DEMO_STEPS.length - 1 ? "Finish" : "Next", "primary small", () => demoTour(i + 1)));
+  if (i > 0) nav.append(btn("Back", "ghost small", () => demoTour(i - 1, steps)));
+  nav.append(btn(i === steps.length - 1 ? (steps === DEMO_STEPS ? "Finish" : "Done") : "Next", "primary small", () => demoTour(i + 1, steps)));
   row.append(nav); card.append(row); document.body.append(card);
+}
+/* ---------- first-time guide for members (Dec 2026) ----------
+   New members got lost: nobody told them that every saved property lives in Pipeline, and that its card holds Get phone
+   numbers, the AI analysis and notes. Short tours that people start themselves get finished far more often than long or
+   timed ones (Chameleon's 2025 benchmark: 3-4 steps; click-started 67% vs timed 31%), so: a 4-step tour offered once to new
+   accounts and always on the Tour button, plus coach marks that point at the exact button from Today's checklist. */
+const MEMBER_STEPS = [
+  { view: "today", target: "vToday", title: "Start here: Today",
+    text: "Today lists who to call back, replies waiting, and your first-deal checklist. Tap Do this now on the checklist and BAP takes you to the exact button." },
+  { view: "leads", target: "vLeads", title: "Find properties: Leads",
+    text: "Every dot on the map is a real distressed property. Tap a dot or a list row to open its card, then tap Add to pipeline to keep it." },
+  { view: "pipe", target: "vPipe", title: "Your saved properties: Pipeline",
+    text: "Every property you save lives here. Tap one to open its card: Get phone numbers (skip trace), Run AI analysis, notes and follow-ups are all inside." },
+  { target: "tourBtn", title: "Help any time",
+    text: "Tap Tour to see this again. Training has short how-to guides, and Practice mode lets you try everything without spending a cent." },
+];
+function memberTour(i = 0) { demoTour(i, MEMBER_STEPS); }
+function tourOfferClose() { document.querySelectorAll(".tour-offer").forEach((n) => n.remove()); }
+// offered once, to accounts made in the last 14 days; the member starts it (or not)
+function tourOffer(user) {
+  try { if (localStorage.getItem("bapTourDone") === "1") return; } catch (e) { return; }
+  const made = user && user.created_at ? new Date(user.created_at).getTime() : 0;
+  if (!made || Date.now() - made > 14 * 86400e3 || document.querySelector(".demo-tour")) return;
+  const done = () => { try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } tourOfferClose(); };
+  const start = el("button", { class: "primary small", type: "button", text: "Show me around" });
+  start.onclick = () => { done(); memberTour(0); };
+  const later = el("button", { class: "link", type: "button", text: "Not now" }); later.onclick = done;
+  const card = el("div", { class: "tour-offer demo-tour", role: "dialog", "aria-label": "BAP tour",
+    style: "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 64px);transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" },
+    el("b", { text: "New to BAP? Take the 1-minute tour", style: "display:block;font-size:17px;margin-bottom:6px" }),
+    el("p", { text: "4 quick stops: where your leads are, where saved properties go, and where to get owner phone numbers. You can open it again any time with the Tour button.", style: "margin:0 0 12px" }),
+    el("div", { style: "display:flex;gap:8px;justify-content:flex-end" }, later, start));
+  document.body.append(card);
+}
+// one coach mark: waits for the button to be drawn (cards load in pieces), rings it and says what to tap
+function coach(id, title, text) {
+  document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
+  let tries = 0;
+  const show = () => {
+    const t = typeof id === "string" ? document.getElementById(id) : id;
+    if (!t || !t.offsetParent) { if (++tries < 40) return setTimeout(show, 200); }
+    const card = el("div", { class: "demo-tour", role: "dialog", "aria-label": title,
+      style: "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" });
+    const ok = el("button", { class: "primary small", type: "button", text: "Got it" });
+    ok.onclick = () => document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
+    card.append(el("b", { text: title, style: "display:block;font-size:16px;margin-bottom:4px" }), el("p", { text, style: "margin:0 0 10px" }),
+      el("div", { style: "display:flex;justify-content:flex-end" }, ok));
+    document.body.append(card);
+    if (t && t.offsetParent) {
+      t.scrollIntoView({ block: "center", behavior: "smooth" });
+      setTimeout(() => {
+        const r = t.getBoundingClientRect(); const ring = el("div", { class: "demo-ring" });
+        ring.style.cssText = `position:fixed;z-index:10000;pointer-events:none;border:3px solid #b8860b;border-radius:10px;box-shadow:0 0 0 4000px rgba(0,0,0,.25);left:${Math.max(4, r.left - 6)}px;top:${Math.max(4, r.top - 6)}px;width:${Math.min(innerWidth - 8, r.width + 12)}px;height:${Math.min(innerHeight * .6, r.height + 12)}px`;
+        document.body.append(ring);
+        if (r.top > innerHeight / 2) { card.style.bottom = "auto"; card.style.top = "calc(env(safe-area-inset-top, 0px) + 64px)"; }
+        const drop = () => { document.querySelectorAll(".demo-ring").forEach((n) => n.remove()); };
+        t.addEventListener("click", () => { drop(); card.remove(); }, { once: true });
+        const box = document.getElementById("detail"); if (box) box.addEventListener("scroll", drop, { once: true });
+      }, 450);
+    }
+  };
+  show();
+}
+// Today's checklist: open the right card and point at the button, instead of dropping people on a page
+function guideStep(key, pipeRows) {
+  const rows = Array.isArray(pipeRows) ? pipeRows : [];
+  const pick = key === "skiptrace" ? (rows.find((r) => !(r.phones > 0)) || rows[0]) : rows[0];
+  const where = "Every property in your Pipeline has this in its card: tap Pipeline, then tap any property.";
+  if (["skiptrace", "analysis", "contact"].includes(key) && pick && pick.property_id) {
+    setView("pipe"); openDetail(pick.property_id);
+    if (key === "skiptrace") coach("ppTrace", "Get the owner's phone numbers", "Tap Get phone numbers. It's free when no owner is found and about $0.10 when one is. " + where);
+    else if (key === "analysis") coach("ppAiRun", "Run the deal numbers", "Tap Run AI analysis for a one-screen deal summary (the price shows before it runs). " + where);
+    else coach("ppWork", "Contact the owner", "Tap Work this lead and pick mail, email, texts or calls. Prices show first; nothing runs until you press Run. " + where);
+    return;
+  }
+  if (["skiptrace", "analysis", "contact", "lead"].includes(key)) {
+    setView("leads");
+    coach("vLeads", "First, save a property", "Tap a dot on the map or a row in the list to open a property, then tap Add to pipeline. It will be waiting in Pipeline.");
+    return;
+  }
+  setView(key === "profile" ? "svc" : "deals");
+}
+// what to say when a skip trace finds nobody (shown on the card, in Research this lead and in Work this lead)
+function traceMissText() {
+  return "No owner found for this property, so you weren't charged. This happens most with vacant land and PO box mailing addresses. " +
+    "You can still reach the owner by mail with Work this lead.";
 }
 function enterPractice() { try { sessionStorage.setItem("bapPractice", "1"); } catch (e) { /* ignore */ } location.replace(location.pathname + "#practice"); location.reload(); }
 
@@ -1126,7 +1217,7 @@ let state = { page: 0, total: 0, rows: [] };
 let signUp = false;
 
 /* ---------- auth ---------- */
-function showAuth() { showLinkErr(); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("who").textContent = ""; }
+function showAuth() { showLinkErr(); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("tourBtn").classList.add("hidden"); $("who").textContent = ""; }
 let shownFor = null;
 // first-touch marketing attribution: which post / ad / site brought this person (stored once per company)
 (function captureAttr() {
@@ -1167,6 +1258,7 @@ async function showApp(user) {
   shownFor = user.id;
   $("auth").classList.add("hidden"); $("app").classList.remove("hidden");
   $("signout").classList.remove("hidden"); $("practiceBtn").classList.toggle("hidden", PRACTICE); $("practiceBtn").onclick = enterPractice; $("who").textContent = user.email; $("views").classList.remove("hidden");
+  $("tourBtn").classList.toggle("hidden", !!DEMO); $("tourBtn").onclick = () => { tourOfferClose(); memberTour(0); };
   // counts load once the map is ready (for the area on screen); the whole-country count took 6+ seconds on every sign-in
   await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
@@ -1177,6 +1269,7 @@ async function showApp(user) {
     setView(pv || (fresh(last) ? last.v : "today"), true);
     try { history.replaceState({ bapView: setView._cur }, ""); } catch (e) { /* ignore */ }
     if (!pv && fresh(lead)) setTimeout(() => openDetail(lead.id), 600);
+    else if (!PRACTICE) setTimeout(() => tourOffer(user), 1500);
   }   // open on what to do now (the demo tour still starts on the map)
   sendAttr(user);
   sendAmb(user);
@@ -3892,7 +3985,7 @@ async function renderPipePanel(propertyId, pp) {
   // Work this lead: the blitz menu for this one lead (a wholesaler's deal is worked through the wholesaler, so it has none)
   if (!wholesaleOf(L)) {
     const bz = el("div", { class: "panel", style: "margin:6px 0 10px" });
-    const wb = el("button", { class: "primary small", type: "button", text: "Work this lead" });
+    const wb = el("button", { class: "primary small", type: "button", id: "ppWork", text: "Work this lead" });
     const one = [{ lead_id: L.id, property_id: propertyId }];
     wb.onclick = () => openBlitz(bz, one, { hideOnClose: true });
     bz.classList.add("hidden");
@@ -3944,21 +4037,27 @@ async function renderPipePanel(propertyId, pp) {
   const fmtPhone = (v) => { const d = String(v).replace(/\D/g, "").slice(-10); return d.length === 10 ? "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : v; };
   const tmsg = el("span", { class: "sub", role: "status" });
   const trace = async (force) => {
-    tmsg.textContent = "Looking up the owner…";
+    tmsg.className = "sub"; tmsg.textContent = "Looking up the owner…";
     const r = await sb.functions.invoke("skiptrace", { body: { lead_id: L.id, force: !!force } });
     if (r.error) {
       let m = r.error.message; try { m = (await r.error.context.json()).error || m; } catch (e) { /* keep generic */ }
       tmsg.textContent = m; return;
     }
+    // a miss saves no contacts, so the card used to redraw exactly as before and looked like nothing happened (Dec 2026)
+    if (r.data && r.data.hit === false) { tmsg.className = "msg err"; tmsg.textContent = traceMissText(); return; }
     renderPipePanel(propertyId, pp);
   };
   const wsLead = wholesaleOf(L);
   if (wsLead && !data.traced_at) {
     pp.append(el("p", { class: "sub", text: wsLead.company + " has this house under contract, so you deal with them, not the owner. Skip trace and owner mail are off for this lead." }));
   } else if (!data.traced_at) {
-    const go = el("button", { class: "primary small", type: "button", text: "Get phone numbers" });
+    const go = el("button", { class: "primary small", type: "button", id: "ppTrace", text: "Get phone numbers" });
     go.onclick = () => { go.disabled = true; trace(false).finally(() => { go.disabled = false; }); };
-    pp.append(el("div", { class: "row2" }, go, tmsg),
+    // say what the last lookup found, so a miss doesn't look like a button that does nothing
+    const last = el("p", { class: "sub hidden" });
+    sb.from("activities").select("created_at").eq("lead_id", L.id).eq("status", "skiptrace").order("created_at", { ascending: false }).limit(1)
+      .then(({ data: a }) => { if (a && a.length) { last.textContent = "Last lookup " + when(a[0].created_at) + ": no owner found, so nothing was charged. Trying again is free if it misses again."; last.classList.remove("hidden"); } }, () => {});
+    pp.append(el("div", { class: "row2" }, go, tmsg), last,
       el("p", { class: "note", text: "Uses Tracerfy: about $0.10 when the owner is found, free if there's no match." }),
       el("p", { class: "note", text: "Owner contact info is for real estate outreach only. Never use it for credit, employment, tenant screening or insurance decisions (FCRA). Check Do Not Call status and get permission before texting." }));
   } else {
@@ -4530,7 +4629,7 @@ async function loadToday() {
   let hideFirst = false; try { hideFirst = localStorage.getItem("bapHideFirstDeal") === "1"; } catch (e) { /* optional */ }
   if (ov.data && ov.data.steps && nDone < TODAY_STEPS.length && !hideFirst) {
     const next = TODAY_STEPS.find(([k]) => !stepsDone[k]);
-    const go = el("button", { class: "primary small", type: "button", text: "Do this now" }); go.onclick = () => setView(next[2]);
+    const go = el("button", { class: "primary small", type: "button", text: "Do this now" }); go.onclick = () => guideStep(next[0], lr.data);
     const hide = el("button", { class: "link", type: "button", text: "Hide" });
     hide.onclick = () => { try { localStorage.setItem("bapHideFirstDeal", "1"); } catch (e) { /* optional */ } loadToday(); };
     body.append(el("div", { class: "tCard" },
@@ -5597,16 +5696,16 @@ async function blitzRun(facts, plan, o) {
   // par > 1 runs that many leads at once (Dec 3 2026: AI summaries took ~30 s each, one after another; 6 leads took 3 minutes)
   const each = async (k, label, fn, par) => {
     const p = has(k); if (!p) return;
-    let ok = 0, bad = 0, why = "", next = 0;
+    let ok = 0, bad = 0, why = "", next = 0, miss = 0;
     const total = p.go.length, c = Math.max(1, Math.min(par || 1, total));
-    const one = async (f) => { try { const r = await fn(f); if (r && r.error) { bad++; why = why || await errOf(r); } else ok++; } catch (e) { bad++; why = why || String(e.message || e); } };
+    const one = async (f) => { try { const r = await fn(f); if (r && r.error) { bad++; why = why || await errOf(r); } else { ok++; if (r && r.data && r.data.hit === false) miss++; } } catch (e) { bad++; why = why || String(e.message || e); } };
     if (c === 1) { for (const f of p.go) { say(label + " " + (ok + bad + 1) + " of " + total + "…"); await one(f); } }
     else {
       say(label + ": working on all " + total + (c < total ? ", " + c + " at a time" : "") + "…");
       const worker = async () => { while (next < total) { const f = p.go[next++]; await one(f); say(label + ": " + (ok + bad) + " of " + total + " done…"); } };
       await Promise.all(Array.from({ length: c }, worker));
     }
-    lines.push(p.label + ": " + ok + " done" + (bad ? ", " + bad + " didn't (" + why + ")" : "") + ".");
+    lines.push(p.label + ": " + (miss ? (ok - miss) + " found, " + miss + " no owner found (no charge)" : ok + " done") + (bad ? ", " + bad + " didn't (" + why + ")" : "") + ".");
   };
   // AI summaries run 6 at a time when the member's credits (or included analyses) cover the whole group; otherwise one at
   // a time as before, so the server's credit check still stops them when the balance runs out
@@ -6324,7 +6423,7 @@ function aiRunSteps(mode, ctx) {
 async function renderAiSection(leadId, dp, propertyId, pp) {
   dp.append(el("h3", { text: "AI deal analysis" }));
   const box = el("div"); const msg = el("span", { class: "sub", role: "status", text: aiFlash }); aiFlash = "";
-  const run = el("button", { class: "primary small", type: "button", text: "Run AI analysis" });
+  const run = el("button", { class: "primary small", type: "button", id: "ppAiRun", text: "Run AI analysis" });
   const all = el("button", { class: "ghost small", type: "button", text: "Research this lead (all steps)" });
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Run AI analysis reviews this lead with the value, comps and owner info BAP already has: no skip trace, no paid lookups. " +
     "Both also grade the house's outside from aerial and street photos, included in the price. " +
@@ -6369,6 +6468,7 @@ async function renderAiSection(leadId, dp, propertyId, pp) {
           msg.textContent = "Finding the owner's phones\u2026";
           const t = await sb.functions.invoke("skiptrace", { body: { lead_id: leadId, force: false } });
           if (t.error) notes.push("Skip trace: " + await errOf(t));
+          else if (t.data && t.data.hit === false) notes.push("Skip trace: no owner found (no charge).");
         } else {
           msg.textContent = "Claude is reviewing this deal (about 20 seconds)\u2026";
           r = await sb.functions.invoke("ai-analysis", { body: Object.assign({ lead_id: leadId }, s.body) });
