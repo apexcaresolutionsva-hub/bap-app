@@ -33,13 +33,15 @@ test("Do this now opens the right property and points at the exact button", () =
 
 test("every button a coach mark points at exists", () => {
   for (const id of ["ppTrace", "ppAiRun", "ppWork"]) assert.match(html, new RegExp('id: "' + id + '"'), id);
-  for (const id of ["vToday", "vLeads", "vPipe", "tourBtn"]) assert.match(html, new RegExp('id="' + id + '"'), id);
+  for (const id of ["vToday", "vLeads", "vPipe", "vSvc", "vMore", "tourBtn"]) assert.match(html, new RegExp('id="' + id + '"'), id);
 });
 
 test("the member tour is short and can be opened again", () => {
   const steps = html.slice(html.indexOf("const MEMBER_STEPS"), html.indexOf("function memberTour("));
   const n = (steps.match(/title: "/g) || []).length;
   assert.ok(n >= 3 && n <= 4, "3-4 stops, got " + n);
+  assert.match(steps, /view: "svc", target: "vSvc", alt: "vMore"/, "last stop shows Services");
+  assert.doesNotMatch(steps, /Help any time/, "no Help stop");
   assert.match(html, /\$\("tourBtn"\)\.onclick = \(\) => \{ tourOfferClose\(\); memberTour\(0\); \}/);
   assert.match(grab("tourOffer"), /14 \* 86400e3/, "offered to new accounts only");
 });

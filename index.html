@@ -893,8 +893,8 @@ const MEMBER_STEPS = [
     text: "Every dot on the map is a real distressed property. Tap a dot or a list row to open its card, then tap Add to pipeline to keep it." },
   { view: "pipe", target: "vPipe", title: "Your saved properties: Pipeline",
     text: "Every property you save lives here. Tap one to open its card: Get phone numbers (skip trace), Run AI analysis, notes and follow-ups are all inside." },
-  { target: "tourBtn", title: "Help any time",
-    text: "Tap Tour to see this again. Training has short how-to guides, and Practice mode lets you try everything without spending a cent." },
+  { view: "svc", target: "vSvc", alt: "vMore", title: "What BAP does for you: Services",
+    text: "Everything BAP can do for you, with your price: skip trace, mailed postcards and letters, AI deal analysis, calls and texts. Set up texting here and see what you've spent this month. You use each one from a property's card in Pipeline. On a phone, Services is under More." },
 ];
 function memberTour(i = 0) { demoTour(i, MEMBER_STEPS); }
 function tourOfferClose() { document.querySelectorAll(".tour-offer").forEach((n) => n.remove()); }
