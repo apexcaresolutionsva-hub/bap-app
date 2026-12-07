@@ -41,6 +41,9 @@ test("no tab is ever dropped: front tabs plus the rest are always all twelve, in
 test("sign-in asks once, only for real accounts with no answer, and Account can change it", () => {
   assert.match(html, /myGoal = PRACTICE \|\| user\.is_anonymous \? undefined : await loadGoal\(\);/);
   assert.match(html, /if \(myGoal === null && !pv\) \{ askGoal\(\);/);
+  // brand-new members still get the tour offer, after they answer (tourOffer waits while the question is showing)
+  assert.match(html, /askGoal\(\); setTimeout\(\(\) => tourOffer\(user\), 1500\);/);
+  assert.match(html, /function showAuth\(\) \{ showLinkErr\(\); \$\("goalAsk"\)\.classList\.add\("hidden"\);/);
   assert.match(html, /setView\(pv \|\| \(fresh\(last\) \? last\.v : startView\(myGoal\)\), true\);/);
   assert.match(html, /sb\.rpc\("set_my_goal", \{ p_goal: goal \}\)/);
   assert.match(html, /async function renderAccount\(\) \{\n  renderGoalPanel\(\);/);

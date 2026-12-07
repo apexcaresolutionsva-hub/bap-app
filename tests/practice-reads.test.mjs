@@ -14,7 +14,7 @@ const PRACTICE_READS = Function(setSrc + "return PRACTICE_READS;")();
 // calling and texting) are kept out of practice on purpose. A new sb.rpc call must go in one list or the other.
 const SIMULATED = new Set(["set_my_goal", "accept_invite", "add_my_property", "add_to_pipeline", "admin_ambassador_mark_paid", "admin_ambassadors",
   "admin_employee_update", "admin_employees", "admin_join_word", "ambassador_offer", "approve_claim", "approve_deal", "attach_contract_file",
-  "claim_listing", "code_entry", "create_contract", "credit_check", "decide_mail_proposals", "dial_check", "dial_session_state",
+  "claim_listing", "code_entry", "connect_disconnect", "connect_my_connections", "create_contract", "credit_check", "decide_mail_proposals", "dial_check", "dial_session_state",
   "dial_terms_accept", "dial_wrapup", "employee_request_budget", "ensure_org", "esign_create", "esign_status", "import_list", "inbox_link",
   "inbox_rename", "inbox_reply", "inbox_set_mode", "invite_member", "is_bap_owner", "join_directory", "log_tab", "mail_autopilot_plan",
   "mail_letter_approve", "mail_queue", "mark_do_not_contact", "market_deal_summary", "market_list", "my_activations", "my_ambassador",
@@ -22,7 +22,7 @@ const SIMULATED = new Set(["set_my_goal", "accept_invite", "add_my_property", "a
   "outreach_set_permissions", "pending_claims", "pending_deals", "post_deal", "publish_deal", "queue_text", "record_disclosure",
   "record_signup_source", "request_service_activation", "save_business", "save_buyer", "save_contact", "save_financial_model",
   "save_mail_autopilot", "save_my_a2p", "save_my_twilio", "save_offer", "save_rehab", "set_caller_id_use", "set_contract_status",
-  "set_deal_status", "set_deal_targets", "set_my_reply_forwarding", "set_my_texting_live", "tap_call_log", "text_consent_grant",
+  "set_deal_status", "set_deal_targets", "set_land_buyer_alert", "set_my_reply_forwarding", "set_my_texting_live", "tap_call_log", "text_consent_grant",
   "text_consent_revoke", "update_lead", "use_contract_template", "watchdog_status"]);
 
 test("the lead filters, address card and Your counties read real data in practice mode", () => {
