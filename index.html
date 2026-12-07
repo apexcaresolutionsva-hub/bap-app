@@ -4349,13 +4349,18 @@ async function renderPipePanel(propertyId, pp) {
     pp.append(el("p", { class: "sub" }, "Skip traced " + when(data.traced_at) + ". ", again, " ", tmsg));
   }
   if (data.traced_at && !phones.length) pp.append(el("p", { class: "sub", text: "No phone numbers found for this owner." }));
+  // numbers are graded against the owner's name and address (Dec 2026): a namesake elsewhere is flagged, a stranger is hidden
+  if (data.hidden_phones > 0) pp.append(el("p", { class: "sub", text: data.hidden_phones + (data.hidden_phones === 1 ? " number" : " numbers") +
+    " hidden: the lookup returned someone with a different name at a different address, so it isn't this owner." }));
   if (phones.some((ph) => ph.litigator))
     pp.append(el("p", { class: "msg err", text: "Warning: a person on this lead is flagged as a TCPA litigator (sues over calls and texts). Don't call or text them; use mail." }));
   for (const ph of phones) {
     const flags = [ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
-      ph.opted_out ? "Asked not to be contacted" : null].filter(Boolean);
+      ph.opted_out ? "Asked not to be contacted" : null,
+      ph.match === "unconfirmed" ? "Unconfirmed: same name at a different address, check before calling" : null].filter(Boolean);
+    const matchNote = ph.match === "verified" ? "matches owner and address" : ph.match === "household" ? "lives at the owner's address" : null;
     const row = el("div", { class: "ctr" }, el("b", { text: fmtPhone(ph.value) }), " ",
-      el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type].filter(Boolean).join(", ") }), " ",
+      el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type, matchNote].filter(Boolean).join(", ") }), " ",
       ...flags.map((f) => el("span", { class: "badge warn", text: f })));
     row.append(callRow(ph));
     if (textingOn) row.append(textPermissionRow(L.id, ph, () => renderPipePanel(propertyId, pp)));
@@ -5838,11 +5843,13 @@ async function readIn(table, cols, col, ids) {
 // what BAP knows about each lead that decides what the blitz can do for it
 async function blitzFacts(rows) {
   const lids = rows.map((r) => r.lead_id), pids = rows.map((r) => r.property_id);
-  const [leads, props, outs, contacts] = await Promise.all([
+  const [leads, props, outs, contactsAll] = await Promise.all([
     readIn("leads", "id, property_id, source, do_not_mail, market_deal_id", "id", lids),
     readIn("properties", "id, address_line, owner_name, owner_mail_addr", "id", pids),
     readIn("mail_outbox", "id, property_id, piece, status, to_name, to_address, body_html", "property_id", pids),
-    readIn("contacts", "id, lead_id, litigator, deceased", "lead_id", lids)]);
+    readIn("contacts", "id, lead_id, litigator, deceased, match", "lead_id", lids)]);
+  // a number the trace vendor gave for a namesake at another address isn't the owner's, so it doesn't count (Dec 2026)
+  const contacts = contactsAll.filter((c) => c.match !== "mismatch" && c.match !== "unconfirmed");
   const points = contacts.length ? await readIn("contact_points", "id, contact_id, kind, value, opted_out_at", "contact_id", contacts.map((c) => c.id)) : [];
   const phoneIds = points.filter((p) => p.kind === "phone").map((p) => p.id);
   const consents = phoneIds.length ? await readIn("consents", "contact_point_id, kind, revoked_at", "contact_point_id", phoneIds) : [];
