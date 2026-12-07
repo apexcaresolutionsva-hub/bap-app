@@ -14,7 +14,7 @@ const PRACTICE_READS = Function(setSrc + "return PRACTICE_READS;")();
 // calling and texting) are kept out of practice on purpose. A new sb.rpc call must go in one list or the other.
 const SIMULATED = new Set(["accept_invite", "add_my_property", "add_to_pipeline", "admin_ambassador_mark_paid", "admin_ambassadors",
   "admin_employee_update", "admin_employees", "admin_join_word", "ambassador_offer", "approve_claim", "approve_deal", "attach_contract_file",
-  "claim_listing", "code_entry", "create_contract", "credit_check", "decide_mail_proposals", "dial_check", "dial_session_state",
+  "claim_listing", "code_entry", "connect_disconnect", "connect_my_connections", "create_contract", "credit_check", "decide_mail_proposals", "dial_check", "dial_session_state",
   "dial_terms_accept", "dial_wrapup", "employee_request_budget", "ensure_org", "esign_create", "esign_status", "import_list", "inbox_link",
   "inbox_rename", "inbox_reply", "inbox_set_mode", "invite_member", "is_bap_owner", "join_directory", "log_tab", "mail_autopilot_plan",
   "mail_letter_approve", "mail_queue", "mark_do_not_contact", "market_deal_summary", "market_list", "my_activations", "my_ambassador",

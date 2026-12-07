@@ -674,6 +674,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctMailing" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctClaude" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
   <div class="panel" id="acctHelp" style="margin-bottom:12px">
     <h3 style="margin:0 0 6px">Help &amp; legal</h3>
@@ -3321,8 +3322,48 @@ async function renderAccount() {
   countiesPanel(user.id);
   outreachPanel();
   mailingPanel(user.id);
+  claudePanel();
   ambassadorPanels(box);
   loadBilling();
+}
+// Account > Connect BAP to Claude (Dec 7 2026): add BAP as a custom connector in Claude and sign in with the BAP login.
+// Claude gets read-only tools over this person's own team (edge function bap-connect). Lists connections with Disconnect.
+const CLAUDE_MCP_URL = "https://rpcdrgzcaarggupctede.supabase.co/functions/v1/bap-connect/mcp";
+function agoText(t) {
+  if (!t) return "not used yet";
+  const m = Math.round((Date.now() - new Date(t).getTime()) / 60000);
+  return m < 2 ? "used just now" : m < 60 ? "used " + m + " min ago" : m < 1440 ? "used " + Math.round(m / 60) + " h ago" : "used " + Math.round(m / 1440) + " days ago";
+}
+async function claudePanel(note) {
+  const host = $("acctClaude"); if (!host) return;
+  const { data: conns, error } = await sb.rpc("connect_my_connections");
+  if (error) { host.classList.add("hidden"); return; }      // server side not there yet
+  host.classList.remove("hidden"); host.textContent = "";
+  const msg = el("p", { class: "sub", role: "status", text: note || "" });
+  const copy = el("button", { class: "ghost small", type: "button", text: "Copy" });
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(CLAUDE_MCP_URL); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Select and copy it"; } };
+  const steps = el("ol", { style: "margin:6px 0 10px 18px;padding:0" },
+    el("li", {}, "In Claude, open ", el("a", { href: "https://claude.ai/settings/connectors", target: "_blank", rel: "noopener", text: "Settings > Connectors" }), " and choose Add custom connector."),
+    el("li", {}, "Name it BAP and paste this address: ", el("code", { style: "word-break:break-all", text: CLAUDE_MCP_URL }), " ", copy),
+    el("li", { text: "Choose Connect, sign in with your BAP email and password, and choose Allow. Then ask Claude \"Is BAP connected?\"" }));
+  host.append(el("h3", { style: "margin:0 0 6px", text: "Connect BAP to Claude" }),
+    el("p", { class: "sub", style: "margin:0 0 6px", text: "Ask Claude about your leads, pipeline and today's tasks. Claude can only read: it can't change BAP, spend money or contact anyone, and it sees only your team." }),
+    steps);
+  const list = el("div");
+  if (!conns || !conns.length) list.append(el("p", { class: "sub", style: "margin:0", text: "Not connected yet." }));
+  for (const c of conns || []) {
+    const off = el("button", { class: "ghost small", type: "button", text: "Disconnect" });
+    off.onclick = async () => {
+      off.disabled = true;
+      const r = await sb.rpc("connect_disconnect", { p_id: c.id });
+      if (r.error || !r.data) { off.disabled = false; msg.className = "msg err"; msg.textContent = "Couldn't disconnect. Try again."; return; }
+      claudePanel("Disconnected. Claude can't read BAP any more until you connect again.");
+    };
+    list.append(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 6px" },
+      el("b", { text: c.app }), el("span", { class: "sub", text: "connected " + new Date(c.connected_at).toLocaleDateString() + " · " + agoText(c.last_used_at) }), off));
+  }
+  const again = el("button", { class: "ghost small", type: "button", text: "Refresh" }); again.onclick = () => claudePanel();
+  host.append(list, el("div", { style: "margin-top:6px" }, again), msg);
 }
 // Daily email when a lead in your pipeline gets a new distress signal. Shown only for accounts BAP has switched alerts on for.
 async function alertsToggle(box, uid) {
