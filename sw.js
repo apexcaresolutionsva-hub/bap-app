@@ -16,8 +16,11 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET" || url.origin !== self.location.origin) return;   // Supabase, fonts, etc. go straight to the network
   if (req.mode === "navigate") {
     // pages: try the network first (always the newest app), fall back to the saved copy when offline
+    // only the app itself becomes the offline copy (not /connect/, /sign/, /terms/ and other pages)
+    const isApp = url.pathname === "/" || url.pathname === "/index.html";
     e.respondWith(fetch(req).then((res) => {
-      const copy = res.clone(); caches.open(CACHE).then((c) => c.put("./index.html", copy)); return res;
+      if (isApp && res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put("./index.html", copy)); }
+      return res;
     }).catch(() => caches.match("./index.html").then((r) => r || new Response(
       "<h1 style='font-family:system-ui'>You're offline</h1><p style='font-family:system-ui'>BAP needs an internet connection to load your leads. Reconnect and try again.</p>",
       { headers: { "Content-Type": "text/html" } }))));
