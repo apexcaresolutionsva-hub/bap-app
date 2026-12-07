@@ -1579,6 +1579,7 @@ function contactsPanel(kind, mount) {
         el("td", {}, c.phone ? el("div", { text: c.phone }) : null, c.email ? el("div", { class: "sub", text: c.email }) : null),
         el("td", { class: "sub", text: kind === "contractor" ? [c.insured == null ? null : c.insured ? "Insured" : "Not insured", c.rating ? "\u2605".repeat(c.rating) : null].filter(Boolean).join(" · ") : (c.notes || "") }));
       tr.onclick = () => { fill(c); det.open = true; det.scrollIntoView({ block: "start", behavior: "smooth" }); };
+      tr.onkeydown = (e) => { if (e.key === "Enter" && e.target === tr) tr.onclick(); };
       tb.append(tr);
     }
     t.append(tb); list.append(el("div", { class: "table-wrap" }, t));
@@ -1778,6 +1779,7 @@ async function loadBuyers() {
       el("td", {}, b.phone ? el("div", { text: b.phone }) : null, b.email ? el("div", { class: "sub", text: b.email }) : null),
       el("td", { class: "sub", text: (b.strategies || []).join(", ") }));
     tr.onclick = () => buyerForm(b);
+      tr.onkeydown = (e) => { if (e.key === "Enter" && e.target === tr) buyerForm(b); };
     rows.append(tr);
   }
 }
@@ -3816,7 +3818,7 @@ function nicheGuide(key) {
   const box = el("div", { id: "nicheGuide", class: "panel", role: "note", style: "position:absolute;left:10px;right:10px;bottom:10px;z-index:6;margin:0;max-width:520px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.18)" },
     el("div", { class: "row2", style: "justify-content:space-between;align-items:center;gap:8px" }, el("b", { text: n.label + ": filters set" }), x),
     el("p", { class: "sub", style: "margin:4px 0 8px", text: n.tip }),
-    el("p", { class: "sub", style: "margin:0 0 8px", text: "Move the map to your market. BAP's free county leads cover 45 states; Nationwide leads searches court, recorder and assessor records for any US county." }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "Move the map to your market. BAP's free county leads cover more than 40 states; Nationwide leads searches court, recorder and assessor records for any US county." }),
     el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, nat));
   x.onclick = () => { box.remove(); try { localStorage.removeItem("bapNiche"); } catch (e) { /* private mode */ } };
   const host = $("mapWrap"); if (host) { if (getComputedStyle(host).position === "static") host.style.position = "relative"; host.append(box); }
@@ -7033,7 +7035,7 @@ async function loadLenders() {
     // saved rows carry the headline result; rebuild just enough of it for the verdict
     const v = flip ? dealVerdict(i, { profit }, T) : dealVerdict(i, { cashFlow: profit, dscr: null }, T);
     const [bg, fg] = TONE[v.tone];
-    const tr = el("tr", {},
+    const tr = el("tr", { tabindex: "0" },
       el("td", {}, el("b", { text: m.address_line || "Property" }), el("div", { class: "sub", text: [m.city, m.county ? m.county + " County" : null].filter(Boolean).join(", ") })),
       el("td", { text: STRAT_SHORT[m.strategy] || m.strategy }),
       el("td", {}, el("span", { style: `background:${bg};color:${fg};border-radius:10px;padding:2px 8px;font-size:12px;font-weight:700;white-space:nowrap`, text: v.title })),
@@ -7041,6 +7043,7 @@ async function loadLenders() {
       el("td", { class: "num", text: m.cash_needed != null ? money(m.cash_needed) : "" }),
       el("td", { class: "sub", text: when(m.saved_at) }));
     tr.onclick = () => { openDetail(m.property_id); setTimeout(() => { const h = [...document.querySelectorAll("#detail h3")].find((x) => x.textContent === "Deal numbers"); if (h) h.scrollIntoView({ block: "start", behavior: "smooth" }); }, 2500); };
+      tr.onkeydown = (e) => { if (e.key === "Enter" && e.target === tr) tr.onclick(); };
     rows.append(tr);
   }
 }
