@@ -164,6 +164,13 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .auth { max-width: 380px; margin: 12vh auto; padding: 0 20px; }
 .auth h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; }
 .auth p { color: var(--muted); margin: 0 0 22px; }
+/* "What do you want to do?" asked once after sign-up */
+.goalAsk { position: fixed; inset: 0; z-index: 40; background: var(--bg); color: var(--ink); overflow-y: auto; }
+.goalAsk .auth { margin: 8vh auto; max-width: 440px; }
+.goalBtns { display: grid; gap: 8px; }
+.goalBtns button { text-align: left; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; }
+.goalBtns button:hover, .goalBtns button:focus-visible { border-color: var(--brand); }
+.goalBtns button small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .field { display: grid; gap: 4px; margin-bottom: 14px; }
 .field label { font-size: 13px; font-weight: 600; }
 .field input, .field select { padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
@@ -431,6 +438,7 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="auth hidden" id="auth">
   <h1 id="authTitle">Sign in to your leads</h1>
   <p id="authBlurb">Foreclosure notices, unpaid taxes and code violations from county and city records, scored and ready to work.</p>
+  <p class="note" id="authSeller" style="margin-top:-10px">Selling your own house? <a href="https://www.buybap.com/cash-offer/">Get a cash offer instead</a>, no account needed.</p>
   <form id="authForm">
     <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div>
     <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required></div>
@@ -442,6 +450,15 @@ tbody tr:last-child td { border-bottom: 0; }
   <p class="note"><button class="link" id="authSwap" type="button">Create an account instead</button></p>
   <p class="note" style="font-size:.85rem">By creating an account or signing in, you confirm you are 18 or older and agree to BAP's <a href="/terms/" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>
 </section>
+
+<div class="goalAsk hidden" id="goalAsk" role="dialog" aria-modal="true" aria-labelledby="goalTitle">
+  <section class="auth">
+    <h1 id="goalTitle">What do you want to do in BAP?</h1>
+    <p>Pick one and BAP opens on the screen for it. Every tab stays one tap away, and you can change this any time in Account.</p>
+    <div class="goalBtns" id="goalBtns"></div>
+    <p class="msg" id="goalMsg" role="status"></p>
+  </section>
+</div>
 
 <div class="app hidden" id="app">
   <aside class="filters" id="filters" aria-label="Filters">
@@ -671,6 +688,7 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="pipe hidden" id="acct" aria-label="Account">
   <div class="toolbar"><span class="count">Account</span><span class="spacer"></span></div>
   <div class="panel" id="acctSign" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctGoal" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctMailing" style="margin-bottom:12px"></div>
@@ -724,7 +742,7 @@ const PRACTICE = (() => { try { return location.hash === "#practice" || location
 // map's filter counts showed 0 with every box locked (lead_facets_view) and Account > Your counties vanished (my_county_preview).
 // Only add read-only database functions (STABLE in Postgres, so they can't change anything). tests/practice-reads.test.mjs makes
 // every new sb.rpc call be sorted into this list or the simulated one.
-const PRACTICE_READS = new Set(["lead_map", "lead_search", "lead_facets", "lead_facets_view", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
+const PRACTICE_READS = new Set(["my_goal", "lead_map", "lead_search", "lead_facets", "lead_facets_view", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
   "lead_filters_supported", "lead_at_address", "nearest_address", "my_county_preview", "my_mail_proposals",
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
@@ -1221,7 +1239,7 @@ let state = { page: 0, total: 0, rows: [] };
 let signUp = false;
 
 /* ---------- auth ---------- */
-function showAuth() { showLinkErr(); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("tourBtn").classList.add("hidden"); $("who").textContent = ""; }
+function showAuth() { showLinkErr(); $("goalAsk").classList.add("hidden"); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("tourBtn").classList.add("hidden"); $("who").textContent = ""; }
 let shownFor = null;
 // first-touch marketing attribution: which post / ad / site brought this person (stored once per company)
 (function captureAttr() {
@@ -1257,6 +1275,103 @@ async function sendAttr(user) {
     if (!r.error) localStorage.setItem("bapAttrSent", "1");
   } catch (e) { /* best effort */ }
 }
+/* ---------- what do you want to do? Asked once after sign-up. It only picks the first screen, the tab order and the
+   starting lead types; every tab, lead type and plan stays exactly the same for everyone. Saved in profiles.goal. ---------- */
+const GOALS = {
+  wholesale: { label: "Find deals to wholesale", hint: "Distressed homes to put under contract and sell to buyers",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "buy"], kinds: ["pre_foreclosure", "tax_delinquent", "probate", "vacant"] },
+  buy: { label: "Buy a flip or a rental", hint: "Properties for sale, plus lenders and contractors",
+    start: "mkt", tabs: ["mkt", "leads", "lend", "crew"] },
+  list: { label: "Find homeowners who may sell", hint: "For agents: owners facing foreclosure or an estate",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "today"], kinds: ["pre_foreclosure", "probate", "obituary_no_probate"] },
+  jobs: { label: "Find repair and rehab jobs", hint: "For contractors: homes with code violations or sitting vacant",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "today"], kinds: ["code_violation", "unsafe_structure", "vacant"] },
+  lend: { label: "Fund investors' deals", hint: "For lenders: deals for sale that need financing",
+    start: "mkt", tabs: ["mkt", "leads", "inbox", "today"] },
+  sell: { label: "Sell my own house", hint: "Get a cash offer. No account needed", start: "today" },
+  look: { label: "Just look around", hint: "Open on Today, as usual", start: "today" }
+};
+const CASH_OFFER_URL = "https://www.buybap.com/cash-offer/";
+const VIEW_BTN = { today: "vToday", leads: "vLeads", pipe: "vPipe", inbox: "vInbox", deals: "vDeals", buy: "vBuy", mkt: "vMkt",
+  lend: "vLend", crew: "vCrew", svc: "vSvc", learn: "vLearn", acct: "vAcct" };
+const DEFAULT_TABS = ["today", "leads", "pipe", "inbox"];
+// tabs up front (phone bar shows these four) and the rest, kept in their usual order, under More
+function tabOrder(goal) {
+  const first = (GOALS[goal] && GOALS[goal].tabs) || DEFAULT_TABS;
+  return { primary: first.slice(), rest: Object.keys(VIEW_BTN).filter((v) => !first.includes(v)) };
+}
+const startView = (goal) => (GOALS[goal] && GOALS[goal].start) || "today";
+function arrangeTabs(goal) {
+  const nav = $("views"), more = $("vMore"); if (!nav || !more) return;
+  const { primary, rest } = tabOrder(goal);
+  primary.concat(rest).forEach((v, i) => {
+    const b = $(VIEW_BTN[v]); if (!b) return;
+    b.classList.toggle("sec", i >= primary.length); b.classList.toggle("secStart", i === primary.length);
+    nav.insertBefore(b, more);
+  });
+  if (window.fillMoreSheet) window.fillMoreSheet();
+}
+let myGoal;   // undefined: not loaded or the server doesn't have it yet; null: never picked
+async function loadGoal() {
+  try { const { data, error } = await sb.rpc("my_goal"); if (error) return undefined; return data || null; } catch (e) { return undefined; }
+}
+async function saveGoal(goal) {
+  const r = await sb.rpc("set_my_goal", { p_goal: goal });
+  if (!r.error) myGoal = goal;
+  return r;
+}
+// start the Leads list on the lead types that fit (only types BAP has leads for), once, when the choice is made
+function goalFilters(goal) {
+  const g = GOALS[goal]; if (!g || !g.kinds || !$("fKinds")) return;
+  const have = [...$("fKinds").querySelectorAll("input")].filter((i) => !i.disabled).map((i) => i.value);
+  const kinds = g.kinds.filter((k) => have.includes(k)); if (!kinds.length) return;
+  applyFilters(Object.assign(filters(), { kinds }));
+  setTimeout(() => { try { if (typeof refresh === "function") refresh(); } catch (e) { /* map not ready: filters still apply on the next search */ } }, 400);
+}
+function askGoal() {
+  const box = $("goalBtns"), msg = $("goalMsg"); box.textContent = ""; msg.textContent = "";
+  for (const [k, g] of Object.entries(GOALS)) {
+    const b = el("button", { type: "button", "data-goal": k }, g.label, el("small", { text: g.hint }));
+    b.onclick = async () => {
+      for (const x of box.querySelectorAll("button")) x.disabled = true;
+      msg.className = "msg"; msg.textContent = "Saving…";
+      const r = await saveGoal(k);
+      if (r.error) { msg.className = "msg err"; msg.textContent = "Couldn't save that. Try again."; for (const x of box.querySelectorAll("button")) x.disabled = false; return; }
+      if (k === "sell") { location.href = CASH_OFFER_URL; return; }
+      $("goalAsk").classList.add("hidden");
+      arrangeTabs(k); setView(startView(k)); goalFilters(k);
+    };
+    box.append(b);
+  }
+  $("goalAsk").classList.remove("hidden");
+  setTimeout(() => box.querySelector("button")?.focus(), 50);
+}
+async function renderGoalPanel() {
+  const box = $("acctGoal"); if (!box) return;
+  box.textContent = "";
+  if (PRACTICE || DEMO) { box.classList.add("hidden"); return; }
+  const cur = myGoal !== undefined ? myGoal : await loadGoal();
+  if (cur === undefined) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const sel = el("select", { "aria-label": "What you want to do in BAP" }, el("option", { value: "", text: "Not picked yet" }));
+  for (const [k, g] of Object.entries(GOALS)) sel.append(el("option", { value: k, text: g.label }));
+  sel.value = cur || "";
+  const msg = el("p", { class: "sub", role: "status", style: "margin:8px 0 0" });
+  sel.onchange = async () => {
+    if (!sel.value) return;
+    msg.className = "sub"; msg.textContent = "Saving…";
+    const r = await saveGoal(sel.value);
+    if (r.error) { msg.className = "msg err"; msg.textContent = "Couldn't save that. Try again."; return; }
+    arrangeTabs(sel.value);
+    for (const b of document.querySelectorAll("#moreSheet button")) b.setAttribute("aria-current", String(b.dataset.for === "vAcct"));
+    msg.className = "msg"; msg.textContent = "";
+    if (sel.value === "sell") msg.append("Saved. To sell your house, ", el("a", { href: CASH_OFFER_URL, text: "get a cash offer here" }), ".");
+    else msg.textContent = "Saved. BAP now opens on " + ($(VIEW_BTN[startView(sel.value)]) || {}).textContent.trim() + ", with your tabs up front.";
+  };
+  box.append(el("h3", { style: "margin:0 0 6px", text: "What you want to do in BAP" }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "This picks the screen BAP opens on and which tabs come first. Every tab stays available, and your plan doesn't change." }),
+    sel, msg);
+}
 async function showApp(user) {
   if (shownFor === user.id) return;          // sign-in fires more than one auth event; build the screen once
   shownFor = user.id;
@@ -1267,10 +1382,13 @@ async function showApp(user) {
   await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
     const pv = pendingView; pendingView = null;
+    myGoal = PRACTICE || user.is_anonymous ? undefined : await loadGoal();
+    arrangeTabs(myGoal);
+    if (myGoal === null && !pv) { askGoal(); setTimeout(() => tourOffer(user), 1500); sendAttr(user); sendAmb(user); return; }   // first sign-in: ask what they want to do, once
     let last = null, lead = null;   // reopen where you left off (within 12 hours)
     try { last = JSON.parse(localStorage.getItem("bapLastView") || "null"); lead = JSON.parse(localStorage.getItem("bapLastLead") || "null"); } catch (e) { /* ignore */ }
     const fresh = (x) => x && Date.now() - x.at < 12 * 3600e3;
-    setView(pv || (fresh(last) ? last.v : "today"), true);
+    setView(pv || (fresh(last) ? last.v : startView(myGoal)), true);
     try { history.replaceState({ bapView: setView._cur }, ""); } catch (e) { /* ignore */ }
     if (!pv && fresh(lead)) setTimeout(() => openDetail(lead.id), 600);
     else if (!PRACTICE) setTimeout(() => tourOffer(user), 1500);
@@ -1335,7 +1453,7 @@ $("authResend").onclick = async () => {
   }
   $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
-$("signout").onclick = () => { shownFor = null; sb.auth.signOut(); };
+$("signout").onclick = () => { shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Forgot your password."; return; }
@@ -3293,6 +3411,7 @@ async function renderLearn() {
 }
 $("who").style.cursor = "pointer"; $("who").title = "Open your account"; $("who").onclick = () => setView("acct");
 async function renderAccount() {
+  renderGoalPanel();
   const box = $("acctSign"); box.textContent = "";
   box.append(el("h3", { style: "margin:0 0 6px", text: "Sign-in" }));
   const { data } = await sb.auth.getUser(); const user = data && data.user;
@@ -3879,11 +3998,15 @@ if (NICHE_KEY) (function waitMap(tries) {
 (function moreMenu() {
   const more = $("vMore");
   const sheet = el("div", { id: "moreSheet", class: "moreSheet hidden", role: "menu", "aria-label": "More" });
-  for (const b of document.querySelectorAll("#views button.sec")) {
-    const i = el("button", { type: "button", role: "menuitem", text: b.textContent, "data-for": b.id });
-    i.onclick = () => { close(); b.click(); };
-    sheet.append(i);
+  function fill() {   // rebuilt when the tab order changes (what you want to do in BAP)
+    sheet.textContent = "";
+    for (const b of document.querySelectorAll("#views button.sec")) {
+      const i = el("button", { type: "button", role: "menuitem", text: b.textContent, "data-for": b.id });
+      i.onclick = () => { close(); b.click(); };
+      sheet.append(i);
+    }
   }
+  fill(); window.fillMoreSheet = fill;
   document.body.append(sheet);
   function close() { sheet.classList.add("hidden"); more.setAttribute("aria-expanded", "false"); }
   more.onclick = (e) => { e.stopPropagation(); const open = !sheet.classList.toggle("hidden"); more.setAttribute("aria-expanded", String(open)); if (open) sheet.querySelector("button")?.focus(); };
