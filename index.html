@@ -301,6 +301,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.tax_sale { background: var(--sale-bg); color: var(--sale); }
 .chip.tax_lien { background: var(--tax-bg); color: var(--tax); }
 .chip.unsafe_structure { background: var(--sale-bg); color: var(--sale); }
+.chip.stacked { background: #ede9fe; color: #5b21b6; }
 .chip.land_purchase { background: #dcfce7; color: #15803d; }
 .countdown { font-weight: 700; color: var(--sale); white-space: nowrap; }
 .countdown.later { color: var(--ink); font-weight: 600; }
@@ -2896,6 +2897,11 @@ async function search() {
 function scoreBadge(s) {
   const v = s ?? 0; return el("span", { class: "score" + (v >= 50 ? " hot" : v >= 30 ? " warm" : ""), text: String(v) });
 }
+// several distress signals at one home (score v3 "stacked": 2 or 3+ families, each worth 8+ points) rank it higher; say so in the list
+function stackChip(f) {
+  const n = f && Number(f.stacked); if (!n || n < 2) return null;
+  return el("span", { class: "chip stacked", title: "Several distress signals overlap at this home, so BAP ranks it higher", text: (n >= 3 ? "3+" : String(n)) + " signals stacked" });
+}
 function saleCell(d) {
   const n = daysUntil(d); if (n == null) return el("span", { class: "sub", text: "None" });
   const label = n === 0 ? "Sale today" : n === 1 ? "Sale tomorrow" : "Sale in " + n + " days";
@@ -2911,6 +2917,7 @@ function render() {
   $("prev").disabled = state.page === 0; $("next").disabled = to >= state.total;
   for (const r of state.rows) {
     const chips = el("div", { class: "chips" });
+    const stk = stackChip(r.score_factors); if (stk) chips.append(stk);
     for (const k of r.kinds || []) chips.append(el("span", { class: "chip " + k, text: KINDS[k] || k }));
     if (r.absentee) chips.append(el("span", { class: "chip", text: "Absentee" }));
     if (r.senior_exempt) chips.append(el("span", { class: "chip", text: "Senior" }));
