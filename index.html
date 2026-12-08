@@ -4395,10 +4395,9 @@ async function renderPipePanel(propertyId, pp) {
 
 
 /* ---------- calling: rules check + one-time terms, then tap-to-call (everyone) or a BAP-routed call (owner only for now) ---------- */
-const DIAL_TERMS = "BAP gives you tools to organize and place calls. You are responsible for following the law when you call, including the Telephone Consumer Protection Act (TCPA), " +
-  "the National and state Do Not Call lists, state telemarketing and calling-hour rules, and any recording or consent laws. " +
-  "BAP checks the Do Not Call flags it has and blocks calls outside 9am to 8pm, Monday to Saturday, in the seller's time zone, but it cannot verify permission and does not give legal advice. " +
-  "Never call anyone who asks you to stop. BAP is not responsible for the calls you make.";
+const DIAL_TERMS = "Only call people who have told you it's OK to call them. You decide that, and you're responsible for your calls and for following the calling laws where you and they are. " +
+  "BAP still skips numbers marked wrong, people who asked not to be contacted, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone.";
+const DIAL_ATTEST = "I have permission to call the people I call with BAP, and I'm responsible for my calls.";
 let bapOwnerP = null;
 /* ---------- calling and texting terms: one checkbox per company (owner or admin), logged with time, IP and browser ----------
    Needs migration 080. Until it's in, my_outreach_status errors and the old one-line terms above still apply. */
@@ -4699,8 +4698,8 @@ function callRow(ph) {
       if (r.error) { msg.className = "msg err"; msg.textContent = r.error.message; accept.disabled = false; return; }
       termsBox.textContent = ""; again();
     };
-    termsBox.append(el("div", { class: "panel", style: "margin-top:6px;padding:10px" }, el("b", { text: "Calling terms" }), el("p", { class: "sub", text: DIAL_TERMS }),
-      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: "I understand and accept responsibility for my calls." })), el("div", { class: "row2", style: "margin-top:8px" }, accept)));
+    termsBox.append(el("div", { class: "panel", style: "margin-top:6px;padding:10px" }, el("b", { text: "Before you call" }), el("p", { class: "sub", text: DIAL_TERMS }),
+      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: DIAL_ATTEST })), el("div", { class: "row2", style: "margin-top:8px" }, accept)));
   };
   const run = async (via) => {
     callBtn.disabled = bapBtn.disabled = true; msg.className = "sub"; msg.textContent = "Checking the rules…";
@@ -4708,7 +4707,8 @@ function callRow(ph) {
     if (via === "bap") { const r = await sb.functions.invoke("crm-dial", { body: { point_id: ph.id } }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't start the call." }; }
     else { const r = await sb.rpc("dial_check", { p_point: ph.id }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't check the rules." }; }
     callBtn.disabled = bapBtn.disabled = false;
-    if (d.needs_terms || d.needs_registration || d.needs_personal || d.needs_state) {
+    if (d.needs_terms) { msg.textContent = ""; showTerms(() => run(via)); return; }   // the one gate: their own permission box
+    if (d.needs_registration || d.needs_personal || d.needs_state) {
       msg.className = "sub"; msg.textContent = d.needs_registration || d.needs_state ? d.reason : "";
       if (d.needs_terms && !(await sb.rpc("my_outreach_status")).data) { showTerms(() => run(via)); return; }   // before migration 080
       termsBox.textContent = ""; termsBox.append(await outreachTermsForm(() => { termsBox.textContent = ""; run(via); }, d.state)); return;
@@ -4764,7 +4764,6 @@ const cents = (v) => { const c = Math.round(Number(v || 0) * 100); return c < 10
 // what calling costs this account, from dial_quote (members: plan dials first, then credits; BAP's own workspace: free)
 function dialPriceText(q) {
   if (!q || q.exempt) return "";
-  if (!q.member) return "Call my list is for BAP members.";
   const inc = Number(q.included_dials || 0);
   return (inc > 0 ? "Your plan covers " + inc.toLocaleString("en-US") + " more dials this month, then " + cents(q.price_per_dial) + " a dial" : cents(q.price_per_dial) + " a dial") +
     ", plus " + cents(q.price_per_min) + " a minute while you're connected. " +
@@ -4796,7 +4795,7 @@ function openListDialer(opts) {
     modeSel.onchange = () => { try { localStorage.setItem("bapDialMode", modeSel.value); } catch (e) { /* optional */ } };
     body.append(el("p", { class: "sub", text: (ids ? "Dials " + label : "Dials the leads in " + label + (dueOnly ? " that are due for follow-up" : "")) +
       ", one at a time, up to 50 calls. Voicemails and no-answers are skipped on their own, and a lead is connected to you only when a person answers. " +
-      "Numbers on the Do Not Call list, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone, are skipped automatically." }),
+      "Numbers marked wrong, people who asked not to be contacted, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone are skipped automatically." }),
       el("label", { style: "display:block;margin:6px 0" }, "Dial using ", modeSel));
     if (last && last.note) body.append(el("p", { class: "sub", text: "Last session: " + last.note + " " + (last.dials || 0) + " calls placed." }));
     const priceLine = el("p", { class: "sub" });
@@ -4817,6 +4816,7 @@ function openListDialer(opts) {
       if (d.needs_terms) { say(""); termsView(); return; }
       if (d.needs_membership) { say(""); gateView("member", d); return; }
       if (d.needs_credits) { say(""); gateView("credits", d); return; }
+      if (d.needs_cell) { modeSel.value = "browser"; say((d.reason || "") + " I switched it to your computer's microphone; press Start dialing again.", true); return; }
       if (d.needs_outreach) { say(""); body.textContent = ""; body.append(el("p", { class: "sub", text: d.reason || "" }), await outreachTermsForm(() => idleView(null)), backBtn()); return; }
       if (d.needs_caller_id) {
         say(""); const st = (await sb.rpc("my_outreach_status")).data || {};
@@ -4904,8 +4904,8 @@ function openListDialer(opts) {
       if (r.error) { say(r.error.message, true); return; }
       say(""); idleView(null);
     };
-    body.append(el("b", { text: "Calling terms" }), el("p", { class: "sub", text: DIAL_TERMS }),
-      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: "I understand and accept responsibility for my calls." })), el("div", { class: "row2", style: "margin-top:8px" }, accept));
+    body.append(el("b", { text: "Before you call" }), el("p", { class: "sub", text: DIAL_TERMS }),
+      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: DIAL_ATTEST })), el("div", { class: "row2", style: "margin-top:8px" }, accept));
   };
   const control = async (op) => {
     const d = await dialInvoke({ action: "list_control", op });
