@@ -5755,12 +5755,12 @@ function draftLetterRow(d, setup) {
 // the return address and phone printed on every piece: mailing is ready once these are saved and practice mode is off
 const mailReady = (m) => !!(m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name);
 // free preview of BAP's standard piece for one owner, in a new window (or right here when pop-ups are blocked)
-async function previewPiece(propertyId, pieceVal, msg, setup, offer) {
+async function previewPiece(propertyId, pieceVal, msg, setup, offer, message) {
   msg.textContent = "Building preview…";
   // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
   const w = window.open("", "_blank");
   if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
-  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal, ...(offer ? { offer } : {}) } });
+  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal, ...(offer ? { offer } : {}), ...(message !== undefined ? { message: message || "" } : {}) } });
   if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
   const miss = (r.data.missing || []);
   msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
@@ -5831,6 +5831,54 @@ function mailSetupForm(setup, msg, mo, pieceVal, after) {
     setup.textContent = ""; await after(Object.assign(m, r.data));
   };
 }
+// What the handwritten note on the postcard says (Dec 8 2026, migration 132 / crm-mail v23). Aaron, a builder mailing
+// people who just bought land, asked how to make the card stop saying "buy your house". Standard is BAP's note (it says
+// "land" for lots and acreage); Builder and My own words save org_mailing.postcard_message, used on every card after.
+const CARD_MSG_MAX = 200;
+const CARD_MSG_BUILDER = "Hi,\nCongratulations on your land at {street}. I build homes in this area. If you're planning to build, I'd be glad to walk the lot with you and give you a free quote.";
+function cardMessageBox(mo, canEdit) {
+  const saved = (mo && mo.postcard_message) || "";
+  const pick = el("select", {},
+    el("option", { value: "std", text: "Standard: I'd like to buy your house (or land)" }),
+    el("option", { value: "build", text: "Builder: congratulations on your land, I build homes" }),
+    el("option", { value: "own", text: "My own words" }));
+  pick.value = !saved ? "std" : saved === CARD_MSG_BUILDER ? "build" : "own";
+  const ta = el("textarea", { rows: 4, maxlength: String(CARD_MSG_MAX), style: "width:100%;margin-top:6px" });
+  ta.value = saved || CARD_MSG_BUILDER;
+  const count = el("span", { class: "sub" });
+  const save = el("button", { class: "small", type: "button", text: "Save card message" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const edit = el("div", {}, ta, el("div", { class: "row2", style: "gap:8px;align-items:center" }, count, save, msg),
+    el("p", { class: "sub", style: "margin:2px 0 0", text: "{street} and {city} fill in each property. Short is best: " + CARD_MSG_MAX + " characters at most." }));
+  const show = () => { edit.style.display = pick.value === "std" ? "none" : ""; count.textContent = ta.value.length + "/" + CARD_MSG_MAX; };
+  pick.onchange = () => { if (pick.value === "build") ta.value = CARD_MSG_BUILDER; show(); if (pick.value === "own") ta.focus(); else store(); };
+  ta.oninput = () => { if (pick.value === "build" && ta.value !== CARD_MSG_BUILDER) pick.value = "own"; show(); };
+  const value = () => pick.value === "std" ? null : (ta.value.trim() ? ta.value.trim().slice(0, CARD_MSG_MAX) : null);
+  async function store() {
+    if (!canEdit) { msg.className = "msg err"; msg.textContent = "Only your company's owner or an admin can change it."; return; }
+    msg.className = "sub"; msg.textContent = "Saving…"; save.disabled = true;
+    const v = value();
+    const { data: cur } = await sb.from("org_mailing").select("org_id").maybeSingle();
+    let r;
+    if (cur) r = await sb.from("org_mailing").update({ postcard_message: v, updated_at: new Date().toISOString() }).eq("org_id", cur.org_id).select().single();
+    else {
+      const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single();
+      r = await sb.from("org_mailing").insert({ org_id: mem.org_id, enabled: true, practice_mode: false, postcard_message: v }).select().single();
+    }
+    save.disabled = false;
+    if (r.error) { msg.className = "msg err"; msg.textContent = mailSaveErr(r.error); return; }
+    if (mo) mo.postcard_message = v;
+    last = v;
+    msg.textContent = v ? "Saved. Your cards say this from now on." : "Saved. Your cards use the standard note.";
+  }
+  let last = saved || null;
+  save.onclick = store;
+  show();
+  const box = el("div", { style: "margin-top:6px" }, el("label", {}, "What the card says", pick), edit);
+  // before mailing: save a picked or typed message that wasn't saved yet, so the card mails what the preview showed
+  const saveIfChanged = async () => { if (value() !== last) await store(); return value() === last; };
+  return { box, value, saveIfChanged };
+}
 // Account > Mailing setup: see and change the return name, phone, address and usual piece any time (Dec 3 2026).
 // Before this, the setup form only showed until the first save, so a wrong or rejected address could never be fixed.
 async function mailingPanel(uid, savedNote) {
@@ -5853,7 +5901,7 @@ async function mailingPanel(uid, savedNote) {
   const fm = mailAddressFields(mo, true);
   const msg = el("span", { class: "sub", role: "status", text: savedNote || "" });
   const save = el("button", { class: "primary small", type: "button", text: "Save mailing setup" });
-  host.append(fm.note, fm.grid, el("div", { class: "row2", style: "gap:8px" }, save, msg));
+  host.append(fm.note, fm.grid, el("div", { class: "row2", style: "gap:8px" }, save, msg), cardMessageBox(mo, true).box);
   save.onclick = async () => {
     const x = fm.read(); if (x.error) { msg.className = "msg err"; msg.textContent = x.error; return; }
     save.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
@@ -6154,17 +6202,19 @@ async function renderMailSection(leadId, propertyId, dp, ws, saved) {
   });
   offerAmt.addEventListener("input", () => { offerAmt.dataset.touched = "1"; });
   const { data: drafts } = await draftsP.then((r) => r, () => ({ data: [] }));
+  let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
+  const cardMsg = cardMessageBox(mo, true);
   for (const d of drafts || []) dp.append(draftLetterRow(d, setup));
   if (drafts && drafts.length) dp.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: "Or send BAP's standard piece:" }));
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
-    el("label", {}, "What to send", piece),
+    el("label", {}, "What to send", piece), cardMsg.box,
     el("label", { style: "display:flex;gap:6px;align-items:center;margin-top:6px;font-weight:400" }, offerOn, "Put my cash offer on this card"), offerBox,
     el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
-  let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
-  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup, offerVal());
+  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup, offerVal(), cardMsg.value());
   const doSend = async () => {
     const amt = offerVal();
     if (offerOn.checked && (amt == null || amt < 1000)) { offerCheck(); msg.textContent = "Enter your cash offer, or untick it."; return; }
+    if (!(await cardMsg.saveIfChanged())) { msg.textContent = "Couldn't save what the card says, so nothing was mailed."; return; }
     send.disabled = true; msg.textContent = "Adding to today's mail…";
     const r = await sb.rpc("mail_queue", { p_property_ids: [propertyId], p_template: "cash_offer_1", p_piece: piece.value, ...(amt ? { p_offer: amt } : {}) });
     send.disabled = false;
