@@ -4763,7 +4763,7 @@ const ymd = (t) => t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, 
 const cents = (v) => { const c = Math.round(Number(v || 0) * 100); return c < 100 ? c + "¢" : "$" + (c / 100).toFixed(2); };
 // what calling costs this account, from dial_quote (members: plan dials first, then credits; BAP's own workspace: free)
 function dialPriceText(q) {
-  if (!q || q.exempt) return "";
+  if (!q || q.exempt || q.practice) return "";   // practice mode simulates dial_quote; show no made-up price
   const inc = Number(q.included_dials || 0);
   return (inc > 0 ? "Your plan covers " + inc.toLocaleString("en-US") + " more dials this month, then " + cents(q.price_per_dial) + " a dial" : cents(q.price_per_dial) + " a dial") +
     ", plus " + cents(q.price_per_min) + " a minute while you're connected. " +
