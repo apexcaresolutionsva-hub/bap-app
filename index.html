@@ -691,6 +691,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="panel hidden" id="acctGoal" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctAiCalling" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctMailing" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctClaude" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
@@ -3440,6 +3441,7 @@ async function renderAccount() {
   alertsToggle(box, user.id);
   countiesPanel(user.id);
   outreachPanel();
+  aiCallingPanel();
   mailingPanel(user.id);
   claudePanel();
   ambassadorPanels(box);
@@ -4398,6 +4400,7 @@ async function renderPipePanel(propertyId, pp) {
     " hidden: the lookup returned someone with a different name at a different address, so it isn't this owner." }));
   if (phones.some((ph) => ph.litigator))
     pp.append(el("p", { class: "msg err", text: "Warning: a person on this lead is flagged as a TCPA litigator (sues over calls and texts). Don't call or text them; use mail." }));
+  const aiSt = phones.length ? await aiLeadStatus(L.id) : null;
   for (const ph of phones) {
     const flags = [ph.wrong_number ? "Wrong number" : null, ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
       ph.opted_out ? "Asked not to be contacted" : null,
@@ -4419,6 +4422,8 @@ async function renderPipePanel(propertyId, pp) {
     }
     row.append(callRow(ph));
     if (textingOn) row.append(textPermissionRow(L.id, ph, () => renderPipePanel(propertyId, pp)));
+    const aiRow = aiSt && aiSt.get(ph.id);
+    if (aiRow) row.append(aiCallRow(ph, aiRow, () => renderPipePanel(propertyId, pp)));
     pp.append(row);
   }
   for (const em of data.emails || []) pp.append(el("div", { class: "sub", text: em.value + " (" + em.name + ")" }));
@@ -5179,6 +5184,242 @@ function consentForm(ph, refresh) {
     refresh();
   };
   return f;
+}
+
+/* ---------- AI seller calls (needs migration 091): the member marks a number opted in, then an AI assistant can call it ----------
+   Before 091 is in, ai_call_lead_status / my_ai_calling error and nothing here shows. */
+const AI_SOURCES = { mailer_reply: "Signed mailer reply card or letter", web_form: "Website, QR or landing page form",
+  call_in: "They called in and agreed in writing afterward", text_reply: "Written text reply agreeing to calls",
+  written: "Other signed or written agreement", other: "Other written consent" };
+const AI_OUTCOMES = { appointment: "Meeting booked", callback: "Call back booked", interested: "Interested", not_interested: "Not interested",
+  wrong_number: "Wrong number", voicemail: "Left voicemail", no_answer: "No answer", do_not_call: "Asked not to be called",
+  transferred: "Transferred to you", declined_recording: "Declined recording", failed: "Didn't go through", other: "Ended" };
+let aiOrgId = null;
+async function aiLeadStatus(leadId) {
+  if (PRACTICE || DEMO) return null;
+  const r = await sb.rpc("ai_call_lead_status", { p_lead: leadId });
+  if (r.error || !Array.isArray(r.data)) return null;
+  return new Map(r.data.map((x) => [x.point_id, x]));
+}
+function aiCallRow(ph, st, refresh) {
+  const box = el("div", { class: "row2", style: "margin-top:6px;flex-wrap:wrap;gap:8px;align-items:center" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const buy = el("div", { style: "width:100%" });
+  if (!st.opted_in) {
+    box.append(el("span", { class: "badge", text: "AI calls off" }));
+    if (!(ph.opted_out || ph.litigator || ph.deceased) && ph.id) {
+      const btn = el("button", { class: "small", type: "button", text: "Mark opted in to AI calls" });
+      btn.onclick = () => { btn.remove(); box.append(aiOptInForm(ph, refresh)); };
+      box.append(btn);
+    }
+  } else {
+    const src = AI_SOURCES[st.source] || (st.source === "bap_form" ? "Your BAP seller form" : st.source || "on file");
+    box.append(el("span", { class: "badge signed", text: "Opted in to AI calls" }),
+      el("span", { class: "sub", text: src + (st.opted_in_at ? " · " + when(st.opted_in_at) : "") }));
+    const lang = el("select", { "aria-label": "Call language" }, el("option", { value: "en", text: "English" }), el("option", { value: "es", text: "Español" }));
+    const go = el("button", { class: "small primary", type: "button", text: "Call with AI" });
+    const ck = st.check || {};
+    if (!ck.ok) { go.disabled = true; msg.textContent = ck.reason || ""; }
+    if (ck.needs_credits) buy.append(aiBuyRow(msg));
+    go.onclick = async () => {
+      const price = ck.price_per_minute ? " Minutes come from your plan first, then $" + Number(ck.price_per_minute).toFixed(2) + " a minute from your credits." : "";
+      if (!confirm("Have the AI assistant call " + ph.value + " now? It says it's an AI calling for your business and stops if they say stop." + price)) return;
+      go.disabled = true; msg.textContent = "Starting…";
+      const r = await sb.functions.invoke("ai-call", { body: { point_id: ph.id, language: lang.value } });
+      let d = r.data;
+      if (!d && r.error) { d = { ok: false, reason: r.error.message }; try { d = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+      d = d || { ok: false, reason: "Couldn't start the call." };
+      msg.textContent = d.ok ? (d.practice ? d.reason : "Calling now. The summary shows here and in History when the call ends.") : (d.reason || "Couldn't start the call.");
+      if (!d.ok) go.disabled = false;
+      if (!d.ok && d.needs_credits && !buy.firstChild) buy.append(aiBuyRow(msg));
+    };
+    const remove = el("button", { class: "link", type: "button", text: "Remove opt-in" });
+    remove.onclick = async () => {
+      if (!confirm("Remove the AI call opt-in for " + ph.value + "? The AI won't call this number again.")) return;
+      const r = await sb.rpc("ai_call_consent_revoke", { p_point: ph.id, p_note: null });
+      if (r.error) { msg.textContent = rpcErr(r); return; }
+      refresh();
+    };
+    box.append(lang, go, remove);
+  }
+  box.append(msg);
+  if (st.opted_in) box.append(buy);
+  const last = st.last_call;
+  if (last && last.status === "ended")
+    box.append(el("div", { class: "sub", style: "width:100%", text: "Last AI call " + when(last.at) + ": " + (AI_OUTCOMES[last.outcome] || "Ended") +
+      (last.minutes ? " (" + last.minutes + " min)" : "") + (last.summary ? ". " + last.summary : "") }));
+  return box;
+}
+function aiOptInForm(ph, refresh) {
+  const sel = el("select", {}, el("option", { value: "", text: "Where did their written consent come from?" }),
+    ...Object.entries(AI_SOURCES).map(([v, t]) => el("option", { value: v, text: t })));
+  const note = el("input", { type: "text", maxlength: "400", placeholder: "Details, e.g. \"Reply card from the Nov mailer, signed 11/20\"" });
+  const file = el("input", { type: "file", accept: "image/*,application/pdf" });
+  const attest = el("input", { type: "checkbox" });
+  const save = el("button", { class: "primary small", type: "button", text: "Save opt-in" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const f = el("div", { class: "panel", style: "width:100%;margin-top:6px;padding:10px" },
+    el("label", {}, "Where the consent came from", sel),
+    el("label", {}, "Details (optional unless you pick Other)", note),
+    el("label", {}, "Proof (optional: a photo or PDF of the signed card, form or text)", file),
+    el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest,
+      el("span", { text: "I confirm I have " + (ph.name || "this person") + "'s prior express written consent to receive calls at " + ph.value +
+        " about their property, including calls that use an AI or artificial voice. I'll keep a copy for at least five years, and I'm responsible for this consent." })),
+    el("p", { class: "note", text: "Only mark a number opted in when you hold that consent in writing. A cold list, a skip-traced number or a verbal yes isn't enough for AI calls." }),
+    el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
+  save.onclick = async () => {
+    if (!sel.value) { msg.textContent = "Pick where the consent came from."; return; }
+    const hasFile = file.files && file.files[0];
+    if (["other", "written", "call_in"].includes(sel.value) && !note.value.trim() && !hasFile) { msg.textContent = "Add details or upload proof."; return; }
+    if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
+    save.disabled = true; msg.textContent = "Saving…";
+    let path = null;
+    if (hasFile) {
+      const fl = file.files[0];
+      if (fl.size > 10 * 1024 * 1024) { save.disabled = false; msg.textContent = "That file is over 10 MB."; return; }
+      if (!aiOrgId) { const s = await sb.rpc("my_ai_calling"); aiOrgId = s.data && s.data.org_id; }
+      if (!aiOrgId) { save.disabled = false; msg.textContent = "Couldn't find your company. Reload and try again."; return; }
+      path = aiOrgId + "/" + crypto.randomUUID() + "-" + fl.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-60);
+      const up = await sb.storage.from("consent-proof").upload(path, fl, { upsert: false });
+      if (up.error) { save.disabled = false; msg.textContent = "Upload failed: " + up.error.message; return; }
+    }
+    const r = await sb.rpc("ai_call_consent_grant", { p_point: ph.id, p_source: sel.value, p_note: note.value, p_proof_path: path, p_attest: true });
+    save.disabled = false;
+    if (r.error) { msg.textContent = rpcErr(r); return; }
+    refresh();
+  };
+  return f;
+}
+// AI call minutes: what the plan includes, what's left this month, the credit balance, and one-tap credit packs.
+function aiPrice(st) { return st && st.price_per_minute != null ? "$" + Number(st.price_per_minute).toFixed(2) : "$0.30"; }
+function aiBuyRow(msg, note) {
+  const row = el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap;align-items:center" });
+  for (const dollars of CREDIT_PACKS) {
+    const b = el("button", { class: "ghost small", type: "button", text: "Buy $" + dollars + " credits", "data-ai-pack": String(dollars) });
+    b.onclick = async () => { b.disabled = true; await sb.rpc("ensure_org"); await billingGo("stripe-checkout", { kind: "credits", pack: dollars }, msg); b.disabled = false; };
+    row.append(b);
+  }
+  const plans = el("button", { class: "link", type: "button", text: "See plans with minutes", "data-ai-plans": "1" });
+  plans.onclick = () => { setView("acct"); setTimeout(() => { const b = $("billPanel"); if (b) b.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300); };
+  row.append(plans);
+  if (note) row.append(note);
+  return row;
+}
+function aiMinutesBox(st) {
+  const box = el("div", { class: "panel", style: "padding:10px;margin:8px 0", "data-ai-minutes": "1" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const bal = Number(st.balance || 0), price = aiPrice(st), total = Number(st.included_total || 0), left = Number(st.included_left || 0);
+  if (st.billing_exempt) { box.append(el("p", { class: "sub", style: "margin:0", text: "AI calls aren't charged on your account." })); return box; }
+  const plan = st.plan_name || "Your";
+  if (total > 0) {
+    box.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: left + " of " + total + " AI minutes left" }), " this month on your " + plan + " plan."));
+    box.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "After those, calls are " + price + " a minute from your credits. Credit balance: $" + bal.toFixed(2) + "." }));
+  } else {
+    box.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "AI calls are " + price + " a minute" }), " from your credits. Credit balance: $" + bal.toFixed(2) + "."));
+    box.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Pro includes 30 minutes a month, Team 100 and Scale 200. A typical call with a seller runs 2 to 4 minutes." }));
+  }
+  if (left < 3 && bal < Number(st.price_per_minute || 0.3) * 3)
+    box.append(el("p", { class: "msg err", style: "margin:0 0 6px", text: "Add credits to start AI calls. Each call needs at least 3 minutes of credit." }));
+  box.append(aiBuyRow(msg, msg));
+  return box;
+}
+async function aiCallingPanel() {
+  const host = $("acctAiCalling"); if (!host) return;
+  if (PRACTICE || DEMO) { host.classList.add("hidden"); return; }
+  const r = await sb.rpc("my_ai_calling");
+  if (r.error || !r.data) { host.classList.add("hidden"); return; }
+  const st = r.data; aiOrgId = st.org_id || aiOrgId; host.textContent = ""; host.classList.remove("hidden");
+  host.append(el("h3", { style: "margin:0 0 6px", text: "AI seller calls" }));
+  if (st.suspended) { host.append(el("p", { class: "msg err", text: "AI calling is suspended for your account. Contact BAP." })); return; }
+  host.append(el("p", { class: "sub", text: "An AI assistant calls sellers who opted in to calls from you, says it's an AI calling for your business, asks your questions " +
+    "(why they're selling, timeline, condition, price), books a call back or transfers interested sellers to your cell, and puts the summary on the lead. " +
+    "It only calls numbers you've marked opted in, during the seller's calling hours." }));
+  host.append(aiMinutesBox(st));
+  const s = st.settings || {};
+  if (st.on) {
+    const x = st.stats || {};
+    host.append(el("p", { class: "sub" }, el("b", { text: "On" }), " · Calls for " + (s.business_name || "your business") + " as " + (s.agent_name || "Alex") +
+      (s.transfer_enabled && s.transfer_to ? " · transfers to " + s.transfer_to : "") + (s.number_ready ? "" : " · practice mode until your number is connected")));
+    host.append(el("p", { class: "sub", text: "Last 30 days: " + (x.calls || 0) + " calls, " + (x.connected || 0) + " conversations" +
+      (x.avg_talk_sec ? " (avg " + Math.round(x.avg_talk_sec / 60 * 10) / 10 + " min)" : "") + ", " + (x.appointments || 0) + " meetings or transfers, " +
+      (x.callbacks || 0) + " call backs, " + (x.opt_outs || 0) + " opt-outs, $" + Number(x.spent || 0).toFixed(2) + " spent" +
+      (x.cost_per_appointment ? " ($" + Number(x.cost_per_appointment).toFixed(2) + " per meeting)" : "") + "." }));
+    if (st.can_manage) {
+      const edit = el("button", { class: "small", type: "button", text: "Change settings" });
+      const off = el("button", { class: "link", type: "button", text: "Turn off AI calls" });
+      edit.onclick = () => { edit.remove(); host.append(aiCallingForm(st, () => aiCallingPanel())); };
+      off.onclick = async () => { if (!confirm("Turn off AI calls for your company?")) return; await sb.rpc("ai_calling_off"); aiCallingPanel(); };
+      host.append(el("div", { class: "row2", style: "gap:10px" }, edit, off));
+    }
+  } else {
+    // migration 134: the per-number opt-in box is the only gate, so calls work without turning anything on here
+    host.append(el("p", { class: "sub" }, el("b", { text: "Ready" }), " · Open a lead, mark a number opted in to AI calls, then tap Call with AI. " +
+      "Without settings, the AI calls for " + (s.business_name || "your company name") + " as Alex."));
+    if (st.can_manage) {
+      const opt = el("button", { class: "small", type: "button", text: "Optional settings" });
+      opt.onclick = () => { opt.remove(); host.append(aiCallingForm(st, () => aiCallingPanel())); };
+      host.append(opt);
+    }
+  }
+  host.append(await sellerFormBox(st.can_manage));
+}
+function aiCallingForm(st, onDone) {
+  const s = st.settings || {};
+  const biz = el("input", { type: "text", maxlength: "80", value: s.business_name || "", placeholder: "e.g. Lone Star Home Buyers" });
+  const agent = el("input", { type: "text", maxlength: "30", value: s.agent_name || "Alex" });
+  const cell = el("input", { type: "tel", value: s.transfer_to || "", placeholder: "Your cell, for live transfers" });
+  const xfer = el("input", { type: "checkbox" }); xfer.checked = !!s.transfer_enabled;
+  const vm = el("input", { type: "checkbox" }); vm.checked = s.voicemail !== false;
+  const lang = el("select", {}, el("option", { value: "en", text: "English" }), el("option", { value: "es", text: "Spanish" })); lang.value = s.language || "en";
+  const qs = el("textarea", { maxlength: "1000", placeholder: "Optional extra questions, e.g. \"Is there a pool?\"" }); qs.value = s.extra_questions || "";
+  const agree = el("input", { type: "checkbox" });
+  const save = el("button", { class: "primary small", type: "button", text: "Save settings" });
+  const msg = el("span", { class: "sub", role: "status" });
+  save.onclick = async () => {
+    if (!biz.value.trim()) { msg.textContent = "Enter your business name."; return; }
+    if (!agree.checked) { msg.textContent = "Check the box to accept the AI calling terms."; return; }
+    save.disabled = true; msg.textContent = "Saving…";
+    const r = await sb.rpc("ai_calling_accept", { p_agree: true, p_business_name: biz.value, p_agent_name: agent.value, p_transfer_to: cell.value || null,
+      p_transfer_enabled: xfer.checked, p_voicemail: vm.checked, p_language: lang.value, p_extra_questions: qs.value || null });
+    save.disabled = false;
+    if (r.error) { msg.textContent = rpcErr(r); return; }
+    onDone();
+  };
+  return el("div", { class: "panel", style: "padding:10px;margin-top:8px" },
+    el("label", {}, "Business name the AI says it's calling for", biz),
+    el("label", {}, "Name the AI uses (it always says it's an AI)", agent),
+    el("label", {}, "Transfer interested sellers to", cell),
+    el("label", { style: "display:flex;gap:8px;align-items:center" }, xfer, "Transfer interested sellers to my cell during the call"),
+    el("label", { style: "display:flex;gap:8px;align-items:center" }, vm, "Leave a short voicemail that names my business and how to call back"),
+    el("label", {}, "Usual language", lang),
+    el("label", {}, "Your questions", qs),
+    el("details", {}, el("summary", { text: "Read the AI calling terms" }), el("pre", { style: "white-space:pre-wrap;font:inherit", text: st.terms || "" })),
+    el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, agree,
+      el("span", { text: "I accept the AI calling terms. My company will only mark numbers opted in when we hold the seller's prior express written consent, and we're responsible for every AI call made for us." })),
+    el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
+}
+async function sellerFormBox(canManage) {
+  const box = el("div", { style: "margin-top:12px" }, el("h4", { style: "margin:0 0 4px", text: "Your seller form (optional)" }));
+  const r = await sb.rpc("my_seller_form");
+  const d = r.data || {};
+  box.append(el("p", { class: "sub", text: "A page with your business name where sellers ask for an offer and can tick a box agreeing to calls, including AI calls. " +
+    "Use the link in ads, mailers or a QR code. Each submission becomes a lead, opted in only if they ticked the box, with the exact words they agreed to saved." }));
+  if (d.slug) {
+    const url = "https://app.buybap.com/seller/?m=" + encodeURIComponent(d.slug);
+    const copy = el("button", { class: "small", type: "button", text: "Copy link" });
+    const msg = el("span", { class: "sub", role: "status" });
+    copy.onclick = async () => { try { await navigator.clipboard.writeText(url); msg.textContent = "Copied."; } catch (e) { msg.textContent = url; } };
+    box.append(el("p", {}, el("a", { href: url, target: "_blank", rel: "noopener", text: url })), el("div", { class: "row2", style: "gap:8px" }, copy, msg),
+      el("p", { class: "sub", text: (d.submissions || 0) + " submissions, " + (d.opted_in || 0) + " agreed to calls." + (d.enabled ? "" : " The form is off.") }));
+  } else if (canManage) {
+    const mk = el("button", { class: "small", type: "button", text: "Create my seller form" });
+    const msg = el("span", { class: "sub", role: "status" });
+    mk.onclick = async () => { mk.disabled = true; const x = await sb.rpc("my_seller_form", { p_business_name: null, p_headline: null, p_enabled: true });
+      if (x.error) { mk.disabled = false; msg.textContent = rpcErr(x); return; } aiCallingPanel(); };
+    box.append(el("div", { class: "row2", style: "gap:8px" }, mk, msg));
+  } else if (d.reason) box.append(el("p", { class: "sub", text: d.reason }));
+  box.append(el("p", { class: "note", text: "The form's consent wording is a draft. Have your attorney review it before you use it." }));
+  return box;
 }
 
 /* ---------- add-ons: switched on one at a time, setup asked only then ---------- */
@@ -6575,6 +6816,8 @@ async function loadBilling() {
     lines.push(Number(p.mail_pieces) ? "Seller mail: " + n(p.mail_pieces) + " postcards or letters a month included, sent for you to owners in your counties"
       : "Seller mail to owners in your counties, pay per piece");
     if (Number(p.mail_discount)) lines.push(Math.round(p.mail_discount * 100) + "% off extra postcards and letters");
+    if (p.ai_call_minutes != null) lines.push(Number(p.ai_call_minutes) ? "AI seller calls: " + n(p.ai_call_minutes) + " minutes a month included, to sellers who opted in, then pay per minute from credits"
+      : "AI seller calls to sellers who opted in, pay per minute from credits");
     const card = el("div", { style: "border:" + (p.key === "pro" ? "2px solid currentColor" : "1px solid var(--line)") +
         ";border-radius:var(--radius);padding:12px;background:var(--bg);display:grid;gap:6px;align-content:start" },
       el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("b", { text: p.name }),

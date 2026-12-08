@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Get an offer on your house</title>
+<meta name="description" content="Ask a local home buyer for an offer on your property.">
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#fff;--fg:#1d2433;--muted:#5b6475;--line:#d9dde5;--accent:#2f5bd3;--err:#b42318;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#11151c;--fg:#e6e9ef;--muted:#9aa3b2;--line:#2a313d;--accent:#8fb0ff;--err:#ff8a80;color-scheme:dark}}
+html{background:var(--bg)} body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:560px;margin:0 auto;padding:24px 16px 56px} h1{font-size:1.6rem;margin:.2em 0 .3em} p.sub{color:var(--muted);margin:0 0 18px}
+label{display:block;margin:12px 0 4px;font-weight:600;font-size:.95rem}
+input,select,textarea{box-sizing:border-box;width:100%;padding:10px 12px;font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px}
+textarea{min-height:80px} .row{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px} @media (max-width:480px){.row{grid-template-columns:1fr 1fr}.row>:first-child{grid-column:1/-1}}
+.check{display:flex;gap:10px;align-items:flex-start;font-weight:400;font-size:.88rem;color:var(--muted);margin-top:14px} .check input{width:auto;margin-top:3px;flex:none}
+button{margin-top:18px;width:100%;padding:13px;font:inherit;font-weight:700;color:#fff;background:var(--accent);border:0;border-radius:8px;cursor:pointer} button:disabled{opacity:.6}
+.msg{margin-top:12px} .err{color:var(--err)} .hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+footer{margin-top:32px;font-size:.8rem;color:var(--muted)}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+</head><body><main id="main">
+<p id="loading">Loading…</p>
+</main>
+<script>
+// A BAP member's seller form (migration 091). The seller can ask for an offer without agreeing to calls; the call and text
+// boxes start unticked and are separate. The exact words next to each box come from the server and are saved with the request.
+const SUPABASE_URL = "https://rpcdrgzcaarggupctede.supabase.co";
+const SUPABASE_KEY = "sb_publishable_qyI3EzhYghqCmRnhu41ucg_lhzhufqt";   // publishable: safe in a browser
+const PAGE_VERSION = "seller-1";
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const STATES = "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ");
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) { if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else n.setAttribute(k, v); }
+  for (const k of kids) if (k != null) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+};
+const main = document.getElementById("main");
+const slug = new URLSearchParams(location.search).get("m") || "";
+
+(async () => {
+  const { data: f, error } = slug ? await sb.rpc("seller_form_public", { p_slug: slug }) : { data: null };
+  main.textContent = "";
+  if (error || !f || !f.ok) { main.append(el("h1", { text: "This page isn't available" }), el("p", { class: "sub", text: "The link may be old. Ask the business that sent it for a new one." })); return; }
+  document.title = "Get an offer from " + f.business_name;
+  const field = (label, input) => el("div", {}, el("label", {}, label, input));
+  const name = el("input", { name: "name", autocomplete: "name", maxlength: "120" });
+  const phone = el("input", { name: "phone", type: "tel", autocomplete: "tel", required: "", placeholder: "(555) 555-5555" });
+  const email = el("input", { name: "email", type: "email", autocomplete: "email", maxlength: "160" });
+  const addr = el("input", { name: "address", autocomplete: "address-line1", required: "", maxlength: "200" });
+  const city = el("input", { name: "city", autocomplete: "address-level2", maxlength: "80" });
+  const st = el("select", { name: "state", required: "", autocomplete: "address-level1" }, el("option", { value: "", text: "State" }), ...STATES.map((s) => el("option", { value: s, text: s })));
+  const zip = el("input", { name: "zip", inputmode: "numeric", autocomplete: "postal-code", maxlength: "10" });
+  const timeline = el("select", {}, ...["", "As soon as possible", "Within 30 days", "1 to 3 months", "3 to 6 months", "Just exploring"].map((t) => el("option", { value: t, text: t || "Choose one" })));
+  const cond = el("select", {}, ...["", "Move-in ready", "Needs some updates", "Needs major repairs", "Not sure"].map((t) => el("option", { value: t, text: t || "Choose one" })));
+  const reason = el("textarea", { maxlength: "300", placeholder: "Anything you'd like us to know (optional)" });
+  const callBox = el("input", { type: "checkbox", id: "call_consent" });
+  const smsBox = el("input", { type: "checkbox", id: "sms_consent" });
+  const hp = el("input", { name: "website", tabindex: "-1", autocomplete: "off" });
+  const go = el("button", { type: "submit", text: "Request my offer" });
+  const msg = el("p", { class: "msg", role: "status" });
+  const form = el("form", { novalidate: "" },
+    field("Your name", name), field("Mobile phone", phone), field("Email (optional)", email),
+    field("Property address", addr), el("div", { class: "row" }, field("City", city), field("State", st), field("ZIP", zip)),
+    field("When would you like to sell?", timeline), field("Condition", cond), field("Notes", reason),
+    el("label", { class: "check", for: "call_consent" }, callBox, el("span", { text: f.call_text })),
+    el("label", { class: "check", for: "sms_consent" }, smsBox, el("span", { text: f.sms_text })),
+    el("div", { class: "hp", "aria-hidden": "true" }, el("label", {}, "Website", hp)),
+    go, msg);
+  main.append(el("h1", { text: f.headline || "Get a fair cash offer on your house" }),
+    el("p", { class: "sub", text: f.business_name + " buys houses as-is. Tell us about the property and we'll be in touch." }), form,
+    el("footer", { text: "This form is provided by " + f.business_name + ". Agreeing to calls or texts is not required to get an offer." }));
+  const utm = Object.fromEntries([...new URLSearchParams(location.search)].filter(([k]) => k.startsWith("utm_")).map(([k, v]) => [k, v.slice(0, 80)]));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    msg.className = "msg err";
+    if (phone.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "").length !== 10) { msg.textContent = "Enter a 10-digit phone number."; phone.focus(); return; }
+    if (!addr.value.trim() || !st.value) { msg.textContent = "Enter the property address and state."; addr.focus(); return; }
+    go.disabled = true; msg.className = "msg"; msg.textContent = "Sending…";
+    const p = { form: slug, website: hp.value, name: name.value, phone: phone.value, email: email.value, address: addr.value, city: city.value,
+      state: st.value, zip: zip.value, call_consent: callBox.checked, sms_consent: smsBox.checked, consent_version: f.consent_version,
+      page_version: PAGE_VERSION, page_url: location.origin + location.pathname + "?m=" + encodeURIComponent(slug),
+      details: { timeline: timeline.value, condition: cond.value, reason: reason.value, utm } };
+    const r = await sb.rpc("submit_seller_form", { p });
+    if (r.error) { go.disabled = false; msg.className = "msg err"; msg.textContent = r.error.message || "Something went wrong. Please try again."; return; }
+    main.textContent = "";
+    main.append(el("h1", { text: "Thank you" }), el("p", { class: "sub", text: f.business_name + " has your request and will be in touch." +
+      (callBox.checked ? " You can say stop on any call to stop calls." : "") }));
+  };
+})();
+</script>
+</body></html>
