@@ -1,6 +1,6 @@
 // Run with: node --test tests/*.test.mjs
 // Guards Nationwide leads multi-select: a member can tick several lead types and several property types, and one
-// request (count or add) covers them all. Also guards the panel's own Where box (ZIP or "City, ST"), so a map view
+// request (count or show) covers them all. Also guards the panel's own Where box (ZIP or "City, ST"), so a map view
 // that's too big no longer means closing the panel to zoom in.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -46,7 +46,9 @@ test("count and add send every pick in one request (types / ptypes arrays)", () 
   const block = html.slice(html.indexOf("function openNational()"), html.indexOf('$("natBtn").onclick = openNational;'));
   assert.match(block, /types: types\.values\(\), ptypes: ptypes\.values\(\)/);
   assert.match(block, /natCall\(\{ mode: "count", \.\.\.ask\(\) \}\)/);
-  assert.match(block, /natCall\(\{ mode: "pull", \.\.\.ask\(\), max: Number\(max\.value\) \}\)/);
+  assert.match(block, /natCall\(\{ mode: "preview", \.\.\.ask\(\), max: Number\(max\.value\), offset: from \}\)/);
+  assert.match(block, /natCall\(\{ mode: "add", ids \}\)/);
+  assert.doesNotMatch(block, /mode: "pull"/, "the add-everything button is gone");
   assert.doesNotMatch(block, /type: type\.value/, "the old single-choice dropdown is gone");
   assert.match(block, /natChecks\("Lead types/);
   assert.match(block, /natChecks\("Property types", NAT_PTYPES, fp, "Any property type"/);

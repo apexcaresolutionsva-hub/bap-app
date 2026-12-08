@@ -164,6 +164,13 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .auth { max-width: 380px; margin: 12vh auto; padding: 0 20px; }
 .auth h1 { font-size: 26px; line-height: 1.2; margin: 0 0 6px; }
 .auth p { color: var(--muted); margin: 0 0 22px; }
+/* "What do you want to do?" asked once after sign-up */
+.goalAsk { position: fixed; inset: 0; z-index: 40; background: var(--bg); color: var(--ink); overflow-y: auto; }
+.goalAsk .auth { margin: 8vh auto; max-width: 440px; }
+.goalBtns { display: grid; gap: 8px; }
+.goalBtns button { text-align: left; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; }
+.goalBtns button:hover, .goalBtns button:focus-visible { border-color: var(--brand); }
+.goalBtns button small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
 .field { display: grid; gap: 4px; margin-bottom: 14px; }
 .field label { font-size: 13px; font-weight: 600; }
 .field input, .field select { padding: 9px 11px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
@@ -431,6 +438,7 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="auth hidden" id="auth">
   <h1 id="authTitle">Sign in to your leads</h1>
   <p id="authBlurb">Foreclosure notices, unpaid taxes and code violations from county and city records, scored and ready to work.</p>
+  <p class="note" id="authSeller" style="margin-top:-10px">Selling your own house? <a href="https://www.buybap.com/cash-offer/">Get a cash offer instead</a>, no account needed.</p>
   <form id="authForm">
     <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div>
     <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required></div>
@@ -442,6 +450,15 @@ tbody tr:last-child td { border-bottom: 0; }
   <p class="note"><button class="link" id="authSwap" type="button">Create an account instead</button></p>
   <p class="note" style="font-size:.85rem">By creating an account or signing in, you confirm you are 18 or older and agree to BAP's <a href="/terms/" target="_blank" rel="noopener">Terms of Service</a> and <a href="/privacy/" target="_blank" rel="noopener">Privacy Policy</a>.</p>
 </section>
+
+<div class="goalAsk hidden" id="goalAsk" role="dialog" aria-modal="true" aria-labelledby="goalTitle">
+  <section class="auth">
+    <h1 id="goalTitle">What do you want to do in BAP?</h1>
+    <p>Pick one and BAP opens on the screen for it. Every tab stays one tap away, and you can change this any time in Account.</p>
+    <div class="goalBtns" id="goalBtns"></div>
+    <p class="msg" id="goalMsg" role="status"></p>
+  </section>
+</div>
 
 <div class="app hidden" id="app">
   <aside class="filters" id="filters" aria-label="Filters">
@@ -671,6 +688,7 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="pipe hidden" id="acct" aria-label="Account">
   <div class="toolbar"><span class="count">Account</span><span class="spacer"></span></div>
   <div class="panel" id="acctSign" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctGoal" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctAiCalling" style="margin-bottom:12px"></div>
@@ -725,7 +743,7 @@ const PRACTICE = (() => { try { return location.hash === "#practice" || location
 // map's filter counts showed 0 with every box locked (lead_facets_view) and Account > Your counties vanished (my_county_preview).
 // Only add read-only database functions (STABLE in Postgres, so they can't change anything). tests/practice-reads.test.mjs makes
 // every new sb.rpc call be sorted into this list or the simulated one.
-const PRACTICE_READS = new Set(["lead_map", "lead_search", "lead_facets", "lead_facets_view", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
+const PRACTICE_READS = new Set(["my_goal", "lead_map", "lead_search", "lead_facets", "lead_facets_view", "lead_detail", "lead_counties", "lead_kind_counts", "lead_models",
   "lead_filters_supported", "lead_at_address", "nearest_address", "my_county_preview", "my_mail_proposals",
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
@@ -1222,7 +1240,7 @@ let state = { page: 0, total: 0, rows: [] };
 let signUp = false;
 
 /* ---------- auth ---------- */
-function showAuth() { showLinkErr(); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("tourBtn").classList.add("hidden"); $("who").textContent = ""; }
+function showAuth() { showLinkErr(); $("goalAsk").classList.add("hidden"); $("auth").classList.remove("hidden"); $("app").classList.add("hidden"); $("pipe").classList.add("hidden"); $("deals").classList.add("hidden"); $("svc").classList.add("hidden"); $("acct").classList.add("hidden"); $("learn").classList.add("hidden"); $("lend").classList.add("hidden"); $("buy").classList.add("hidden"); $("crew").classList.add("hidden"); $("inbox").classList.add("hidden"); clearInterval(ibTimer); $("views").classList.add("hidden"); $("signout").classList.add("hidden"); $("practiceBtn").classList.add("hidden"); $("tourBtn").classList.add("hidden"); $("who").textContent = ""; }
 let shownFor = null;
 // first-touch marketing attribution: which post / ad / site brought this person (stored once per company)
 (function captureAttr() {
@@ -1258,6 +1276,103 @@ async function sendAttr(user) {
     if (!r.error) localStorage.setItem("bapAttrSent", "1");
   } catch (e) { /* best effort */ }
 }
+/* ---------- what do you want to do? Asked once after sign-up. It only picks the first screen, the tab order and the
+   starting lead types; every tab, lead type and plan stays exactly the same for everyone. Saved in profiles.goal. ---------- */
+const GOALS = {
+  wholesale: { label: "Find deals to wholesale", hint: "Distressed homes to put under contract and sell to buyers",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "buy"], kinds: ["pre_foreclosure", "tax_delinquent", "probate", "vacant"] },
+  buy: { label: "Buy a flip or a rental", hint: "Properties for sale, plus lenders and contractors",
+    start: "mkt", tabs: ["mkt", "leads", "lend", "crew"] },
+  list: { label: "Find homeowners who may sell", hint: "For agents: owners facing foreclosure or an estate",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "today"], kinds: ["pre_foreclosure", "probate", "obituary_no_probate"] },
+  jobs: { label: "Find repair and rehab jobs", hint: "For contractors: homes with code violations or sitting vacant",
+    start: "leads", tabs: ["leads", "pipe", "inbox", "today"], kinds: ["code_violation", "unsafe_structure", "vacant"] },
+  lend: { label: "Fund investors' deals", hint: "For lenders: deals for sale that need financing",
+    start: "mkt", tabs: ["mkt", "leads", "inbox", "today"] },
+  sell: { label: "Sell my own house", hint: "Get a cash offer. No account needed", start: "today" },
+  look: { label: "Just look around", hint: "Open on Today, as usual", start: "today" }
+};
+const CASH_OFFER_URL = "https://www.buybap.com/cash-offer/";
+const VIEW_BTN = { today: "vToday", leads: "vLeads", pipe: "vPipe", inbox: "vInbox", deals: "vDeals", buy: "vBuy", mkt: "vMkt",
+  lend: "vLend", crew: "vCrew", svc: "vSvc", learn: "vLearn", acct: "vAcct" };
+const DEFAULT_TABS = ["today", "leads", "pipe", "inbox"];
+// tabs up front (phone bar shows these four) and the rest, kept in their usual order, under More
+function tabOrder(goal) {
+  const first = (GOALS[goal] && GOALS[goal].tabs) || DEFAULT_TABS;
+  return { primary: first.slice(), rest: Object.keys(VIEW_BTN).filter((v) => !first.includes(v)) };
+}
+const startView = (goal) => (GOALS[goal] && GOALS[goal].start) || "today";
+function arrangeTabs(goal) {
+  const nav = $("views"), more = $("vMore"); if (!nav || !more) return;
+  const { primary, rest } = tabOrder(goal);
+  primary.concat(rest).forEach((v, i) => {
+    const b = $(VIEW_BTN[v]); if (!b) return;
+    b.classList.toggle("sec", i >= primary.length); b.classList.toggle("secStart", i === primary.length);
+    nav.insertBefore(b, more);
+  });
+  if (window.fillMoreSheet) window.fillMoreSheet();
+}
+let myGoal;   // undefined: not loaded or the server doesn't have it yet; null: never picked
+async function loadGoal() {
+  try { const { data, error } = await sb.rpc("my_goal"); if (error) return undefined; return data || null; } catch (e) { return undefined; }
+}
+async function saveGoal(goal) {
+  const r = await sb.rpc("set_my_goal", { p_goal: goal });
+  if (!r.error) myGoal = goal;
+  return r;
+}
+// start the Leads list on the lead types that fit (only types BAP has leads for), once, when the choice is made
+function goalFilters(goal) {
+  const g = GOALS[goal]; if (!g || !g.kinds || !$("fKinds")) return;
+  const have = [...$("fKinds").querySelectorAll("input")].filter((i) => !i.disabled).map((i) => i.value);
+  const kinds = g.kinds.filter((k) => have.includes(k)); if (!kinds.length) return;
+  applyFilters(Object.assign(filters(), { kinds }));
+  setTimeout(() => { try { if (typeof refresh === "function") refresh(); } catch (e) { /* map not ready: filters still apply on the next search */ } }, 400);
+}
+function askGoal() {
+  const box = $("goalBtns"), msg = $("goalMsg"); box.textContent = ""; msg.textContent = "";
+  for (const [k, g] of Object.entries(GOALS)) {
+    const b = el("button", { type: "button", "data-goal": k }, g.label, el("small", { text: g.hint }));
+    b.onclick = async () => {
+      for (const x of box.querySelectorAll("button")) x.disabled = true;
+      msg.className = "msg"; msg.textContent = "Saving…";
+      const r = await saveGoal(k);
+      if (r.error) { msg.className = "msg err"; msg.textContent = "Couldn't save that. Try again."; for (const x of box.querySelectorAll("button")) x.disabled = false; return; }
+      if (k === "sell") { location.href = CASH_OFFER_URL; return; }
+      $("goalAsk").classList.add("hidden");
+      arrangeTabs(k); setView(startView(k)); goalFilters(k);
+    };
+    box.append(b);
+  }
+  $("goalAsk").classList.remove("hidden");
+  setTimeout(() => box.querySelector("button")?.focus(), 50);
+}
+async function renderGoalPanel() {
+  const box = $("acctGoal"); if (!box) return;
+  box.textContent = "";
+  if (PRACTICE || DEMO) { box.classList.add("hidden"); return; }
+  const cur = myGoal !== undefined ? myGoal : await loadGoal();
+  if (cur === undefined) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const sel = el("select", { "aria-label": "What you want to do in BAP" }, el("option", { value: "", text: "Not picked yet" }));
+  for (const [k, g] of Object.entries(GOALS)) sel.append(el("option", { value: k, text: g.label }));
+  sel.value = cur || "";
+  const msg = el("p", { class: "sub", role: "status", style: "margin:8px 0 0" });
+  sel.onchange = async () => {
+    if (!sel.value) return;
+    msg.className = "sub"; msg.textContent = "Saving…";
+    const r = await saveGoal(sel.value);
+    if (r.error) { msg.className = "msg err"; msg.textContent = "Couldn't save that. Try again."; return; }
+    arrangeTabs(sel.value);
+    for (const b of document.querySelectorAll("#moreSheet button")) b.setAttribute("aria-current", String(b.dataset.for === "vAcct"));
+    msg.className = "msg"; msg.textContent = "";
+    if (sel.value === "sell") msg.append("Saved. To sell your house, ", el("a", { href: CASH_OFFER_URL, text: "get a cash offer here" }), ".");
+    else msg.textContent = "Saved. BAP now opens on " + ($(VIEW_BTN[startView(sel.value)]) || {}).textContent.trim() + ", with your tabs up front.";
+  };
+  box.append(el("h3", { style: "margin:0 0 6px", text: "What you want to do in BAP" }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "This picks the screen BAP opens on and which tabs come first. Every tab stays available, and your plan doesn't change." }),
+    sel, msg);
+}
 async function showApp(user) {
   if (shownFor === user.id) return;          // sign-in fires more than one auth event; build the screen once
   shownFor = user.id;
@@ -1268,10 +1383,13 @@ async function showApp(user) {
   await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
     const pv = pendingView; pendingView = null;
+    myGoal = PRACTICE || user.is_anonymous ? undefined : await loadGoal();
+    arrangeTabs(myGoal);
+    if (myGoal === null && !pv) { askGoal(); setTimeout(() => tourOffer(user), 1500); sendAttr(user); sendAmb(user); return; }   // first sign-in: ask what they want to do, once
     let last = null, lead = null;   // reopen where you left off (within 12 hours)
     try { last = JSON.parse(localStorage.getItem("bapLastView") || "null"); lead = JSON.parse(localStorage.getItem("bapLastLead") || "null"); } catch (e) { /* ignore */ }
     const fresh = (x) => x && Date.now() - x.at < 12 * 3600e3;
-    setView(pv || (fresh(last) ? last.v : "today"), true);
+    setView(pv || (fresh(last) ? last.v : startView(myGoal)), true);
     try { history.replaceState({ bapView: setView._cur }, ""); } catch (e) { /* ignore */ }
     if (!pv && fresh(lead)) setTimeout(() => openDetail(lead.id), 600);
     else if (!PRACTICE) setTimeout(() => tourOffer(user), 1500);
@@ -1336,7 +1454,7 @@ $("authResend").onclick = async () => {
   }
   $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
-$("signout").onclick = () => { shownFor = null; sb.auth.signOut(); };
+$("signout").onclick = () => { shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Forgot your password."; return; }
@@ -3294,6 +3412,7 @@ async function renderLearn() {
 }
 $("who").style.cursor = "pointer"; $("who").title = "Open your account"; $("who").onclick = () => setView("acct");
 async function renderAccount() {
+  renderGoalPanel();
   const box = $("acctSign"); box.textContent = "";
   box.append(el("h3", { style: "margin:0 0 6px", text: "Sign-in" }));
   const { data } = await sb.auth.getUser(); const user = data && data.user;
@@ -3329,12 +3448,40 @@ async function renderAccount() {
   loadBilling();
 }
 // Account > Connect BAP to Claude (Dec 7 2026): add BAP as a custom connector in Claude and sign in with the BAP login.
-// Claude gets read-only tools over this person's own team (edge function bap-connect). Lists connections with Disconnect.
+// Claude gets tools over this person's own team (edge function bap-connect): read, add leads/notes/tasks, move stages, and skip
+// traces charged to the team's own BAP credits only up to the daily limit set here (default $0). Nothing texts, calls or mails.
+// The panel: one-tap copy of the address, setup help by Claude plan, a Test connection check, starter prompts, the spending
+// limit, and the list of connections with Disconnect.
 const CLAUDE_MCP_URL = "https://rpcdrgzcaarggupctede.supabase.co/functions/v1/bap-connect/mcp";
+const CLAUDE_PROMPTS = [
+  ["Is BAP connected?", "Is BAP connected? Give me a quick summary of my pipeline."],
+  ["Plan my day", "Using BAP, what needs my attention today? List the tasks that are due and the leads I should follow up with first."],
+  ["Find new leads", "Using BAP, find the 10 best new distressed-property leads in my area and tell me in one line each why it stands out. Don't add anything yet."],
+  ["Build me a follow-up agent", "Build me a follow-up agent using BAP. Each time I ask, go through my pipeline, find leads whose next step is due or that nobody has touched in a week, add a task on each with the next thing to do, and give me a short call list. Don't skip trace or spend anything without asking me first."],
+];
 function agoText(t) {
   if (!t) return "not used yet";
   const m = Math.round((Date.now() - new Date(t).getTime()) / 60000);
   return m < 2 ? "used just now" : m < 60 ? "used " + m + " min ago" : m < 1440 ? "used " + Math.round(m / 60) + " h ago" : "used " + Math.round(m / 1440) + " days ago";
+}
+// Claude's documented prefill link is for its desktop app only; claude.ai/new?q= works on the web but isn't promised, so the
+// prompt is also copied and the person is told to paste it if the box comes up empty.
+function claudeNewChatUrl(prompt) { return "https://claude.ai/new?q=" + encodeURIComponent(prompt); }
+async function copyText(text, input) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* older browsers and some in-app views */ }
+  try { if (input) { input.focus(); input.select(); } return document.execCommand("copy"); } catch (e) { return false; }
+}
+// What Test connection says, from connect_my_status (pure, so it can be tested)
+function claudeStatusText(s) {
+  if (!s) return { ok: false, text: "Couldn't check just now. Try again in a minute." };
+  if (!s.connections) return { ok: false, text: "Not connected yet. Finish the steps above, then test again." };
+  const lines = [];
+  if (!s.on_team) lines.push("You're signed in, but not on a BAP team yet, so Claude will find no leads.");
+  if (!s.full_access) lines.push("This connection can only read. To let Claude add notes and tasks, choose Disconnect below, then Connect again in Claude.");
+  const okAt = s.last_ok_at ? new Date(s.last_ok_at).getTime() : 0, failAt = s.last_fail_at ? new Date(s.last_fail_at).getTime() : 0;
+  if (failAt > okAt) return { ok: false, text: ["Claude reached BAP, but the last try failed: " + (s.last_fail || "unknown error") + ". Try again; if it keeps failing, disconnect and connect again."].concat(lines).join(" ") };
+  if (okAt) return { ok: true, text: ["Working. Claude last read your BAP" + (s.team ? " (" + s.team + ")" : "") + " " + agoText(s.last_ok_at).replace(/^used /, "") + "."].concat(lines).join(" ") };
+  return { ok: false, text: ["Connected, but Claude hasn't used BAP yet. Choose Ask Claude now to check that it can see your leads."].concat(lines).join(" ") };
 }
 async function claudePanel(note) {
   const host = $("acctClaude"); if (!host) return;
@@ -3342,16 +3489,70 @@ async function claudePanel(note) {
   if (error) { host.classList.add("hidden"); return; }      // server side not there yet
   host.classList.remove("hidden"); host.textContent = "";
   const msg = el("p", { class: "sub", role: "status", text: note || "" });
-  const copy = el("button", { class: "ghost small", type: "button", text: "Copy" });
-  copy.onclick = async () => { try { await navigator.clipboard.writeText(CLAUDE_MCP_URL); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Select and copy it"; } };
-  const steps = el("ol", { style: "margin:6px 0 10px 18px;padding:0" },
-    el("li", {}, "In Claude, open ", el("a", { href: "https://claude.ai/settings/connectors", target: "_blank", rel: "noopener", text: "Settings > Connectors" }), " and choose Add custom connector."),
-    el("li", {}, "Name it BAP and paste this address: ", el("code", { style: "word-break:break-all", text: CLAUDE_MCP_URL }), " ", copy),
-    el("li", { text: "Choose Connect, sign in with your BAP email and password, and choose Allow. Then ask Claude \"Is BAP connected?\"" }));
+  const link = (href, text) => el("a", { href, target: "_blank", rel: "noopener", text });
+
+  // 1. the address, one tap to copy
+  const addr = el("input", { type: "text", readonly: "", value: CLAUDE_MCP_URL, "aria-label": "BAP connector address",
+    style: "flex:1;min-width:200px;font-family:monospace;font-size:13px" });
+  addr.onclick = () => addr.select();
+  const copy = el("button", { class: "primary small", type: "button", text: "Copy address" });
+  copy.onclick = async () => { copy.textContent = (await copyText(CLAUDE_MCP_URL, addr)) ? "Copied" : "Select and copy it"; setTimeout(() => (copy.textContent = "Copy address"), 4000); };
+
+  // 2. plain-English setup, by Claude plan
+  const help = el("ul", { style: "margin:6px 0 10px 18px;padding:0" },
+    el("li", {}, el("b", { text: "Pro or Max: " }), "open ", link("https://claude.ai/customize/connectors", "Customize > Connectors"), ", choose + then Add custom connector, name it BAP and paste the address."),
+    el("li", {}, el("b", { text: "Team or Enterprise (a work Claude account): " }), "only an owner of your Claude organization can add it, in ", link("https://claude.ai/admin-settings/connectors", "Organization settings > Connectors"), ". After that, each person opens Customize > Connectors, finds BAP and chooses Connect."),
+    el("li", {}, el("b", { text: "Free: " }), "Claude allows one custom connector, so BAP can be that one."),
+    el("li", {}, el("b", { text: "On a phone: " }), "the phone app may not let you add a connector. Add it once on a computer at claude.ai or in the Claude desktop app; after that BAP works in the phone app too."),
+    el("li", {}, el("b", { text: "The warning: " }), "Claude will say BAP isn't verified by Anthropic. That shows for every custom connector. Check the address matches the one above, then continue."),
+    el("li", {}, el("b", { text: "Then: " }), "choose Connect, sign in with your BAP email and password, and choose Allow."));
+
   host.append(el("h3", { style: "margin:0 0 6px", text: "Connect BAP to Claude" }),
-    el("p", { class: "sub", style: "margin:0 0 6px", text: "Ask Claude about your leads, pipeline and today's tasks. Claude can only read: it can't change BAP, spend money or contact anyone, and it sees only your team." }),
-    steps);
-  const list = el("div");
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "Ask Claude about your leads, pipeline and today's tasks, and have it add leads, notes and tasks or move stages. It sees only your team and never texts, calls or emails anyone. Skip traces come out of your own BAP credits, only up to the daily limit below." }),
+    el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, addr, copy), help);
+
+  // 3. Test connection, and the starter prompts (which also count as a live test when Claude answers)
+  const testMsg = el("p", { class: "sub", role: "status", style: "margin:6px 0 0" });
+  let watching = 0;
+  const watch = async (since) => {
+    const me = ++watching; testMsg.className = "sub"; testMsg.textContent = "Waiting for Claude to read BAP… (answer in Claude, then come back)";
+    for (let i = 0; i < 36 && me === watching; i++) {          // up to 3 minutes
+      await new Promise((r) => setTimeout(r, 5000));
+      const { data: s } = await sb.rpc("connect_my_status", { p_since: since });
+      if (s && s.ok_since > 0) { testMsg.className = "msg"; testMsg.textContent = "Working. Claude just read your BAP leads."; return; }
+    }
+    if (me === watching) { testMsg.className = "msg err"; testMsg.textContent = "Claude hasn't read BAP yet. In Claude, check BAP is switched on for the chat (the + or tools menu), then try again."; }
+  };
+  const ask = (label, prompt, cls) => {
+    const b = el("button", { class: cls || "ghost small", type: "button", text: label, title: prompt });
+    b.onclick = () => {
+      const since = new Date(Date.now() - 5000).toISOString();
+      window.open(claudeNewChatUrl(prompt), "_blank", "noopener");   // opened inside the tap, so pop-up blockers allow it
+      copyText(prompt).then((ok) => { msg.className = "sub"; msg.textContent = "Opened Claude with this prompt" + (ok ? ". If the box comes up empty, paste it: it's copied." : "."); });
+      if ((conns || []).length) watch(since);
+    };
+    return b;
+  };
+  const test = el("button", { class: "small primary", type: "button", text: "Test connection" });
+  test.onclick = async () => {
+    watching++; test.disabled = true; testMsg.className = "sub"; testMsg.textContent = "Checking…";
+    const { data: s, error: se } = await sb.rpc("connect_my_status");
+    test.disabled = false;
+    const r = claudeStatusText(se ? null : s);
+    testMsg.className = r.ok ? "msg" : "msg err"; testMsg.textContent = r.text;
+    if (s && s.connections) testMsg.append(" ", ask("Ask Claude now", CLAUDE_PROMPTS[0][1]));
+  };
+  host.append(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0 0" }, test), testMsg,
+    el("div", { class: "sub", style: "margin:12px 0 4px", text: "Try asking Claude:" }),
+    el("div", { style: "display:flex;gap:6px;flex-wrap:wrap" }, ...CLAUDE_PROMPTS.map(([l, p]) => ask(l, p))));
+
+  // 4. what Claude may spend for the team each day
+  const spend = el("div", { style: "margin:12px 0 0" });
+  host.append(spend);
+  claudeSpendBox(spend);
+
+  // 5. connections
+  const list = el("div", { style: "margin-top:12px" });
   if (!conns || !conns.length) list.append(el("p", { class: "sub", style: "margin:0", text: "Not connected yet." }));
   for (const c of conns || []) {
     const off = el("button", { class: "ghost small", type: "button", text: "Disconnect" });
@@ -3359,13 +3560,39 @@ async function claudePanel(note) {
       off.disabled = true;
       const r = await sb.rpc("connect_disconnect", { p_id: c.id });
       if (r.error || !r.data) { off.disabled = false; msg.className = "msg err"; msg.textContent = "Couldn't disconnect. Try again."; return; }
-      claudePanel("Disconnected. Claude can't read BAP any more until you connect again.");
+      claudePanel("Disconnected. Claude can't use BAP any more until you connect again.");
     };
     list.append(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 6px" },
       el("b", { text: c.app }), el("span", { class: "sub", text: "connected " + new Date(c.connected_at).toLocaleDateString() + " · " + agoText(c.last_used_at) }), off));
   }
   const again = el("button", { class: "ghost small", type: "button", text: "Refresh" }); again.onclick = () => claudePanel();
   host.append(list, el("div", { style: "margin-top:6px" }, again), msg);
+}
+// Claude's daily spending limit for the team: owners and admins set it, everyone else sees it. $0 means Claude can't spend.
+async function claudeSpendBox(box, note) {
+  const { data: s, error } = await sb.rpc("connect_spend_settings");
+  box.textContent = "";
+  if (error || !s) return;
+  const usd = (v) => "$" + Number(v || 0).toFixed(2);
+  const who = s.exempt ? "Skip traces aren't charged on this account." :
+    s.employee ? "A skip trace counts " + usd(s.trace_price) + " toward the monthly budget BAP covers for you." :
+    "A skip trace costs " + usd(s.trace_price) + " from your BAP credits, only when the owner is found.";
+  box.append(el("div", { class: "sub", style: "margin:0 0 4px", text: "Claude's daily spending limit" }),
+    el("p", { class: "sub", style: "margin:0 0 6px", text: (Number(s.daily_cap) > 0 ? usd(s.daily_cap) + " a day, " + usd(s.spent_today) + " spent today. " : "$0: Claude can't spend anything. ") + who }));
+  if (!s.can_change) { box.append(el("p", { class: "sub", style: "margin:0", text: "Your team owner or an admin can change this." })); return; }
+  const cap = el("input", { type: "number", min: "0", max: "100", step: "1", value: String(Number(s.daily_cap) || 0), "aria-label": "Daily limit in dollars", style: "width:90px" });
+  const save = el("button", { class: "ghost small", type: "button", text: "Save limit" });
+  const m = el("span", { class: "sub", role: "status", text: note || "" });
+  save.onclick = async () => {
+    const v = Math.round(Number(cap.value));
+    if (!Number.isFinite(v) || v < 0 || v > 100) { m.textContent = "Pick a number from 0 to 100."; return; }
+    save.disabled = true;
+    const r = await sb.rpc("connect_set_cap", { p_cap: v });
+    save.disabled = false;
+    if (r.error) { m.textContent = "Couldn't save. Try again."; return; }
+    claudeSpendBox(box, v > 0 ? "Saved. Claude may spend up to $" + v + " a day, and asks you first each time." : "Saved. Claude can't spend anything.");
+  };
+  box.append(el("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap" }, el("span", { text: "$" }), cap, el("span", { class: "sub", text: "a day" }), save, m));
 }
 // Daily email when a lead in your pipeline gets a new distress signal. Shown only for accounts BAP has switched alerts on for.
 async function alertsToggle(box, uid) {
@@ -3748,7 +3975,7 @@ function openNational() {
       : "Searching " + where.label + ".";
     whereMsg.style.color = !where || where.bad || where.big ? "var(--sale)" : "";
   };
-  const reset = () => { pull.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
+  const reset = () => { show.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
   const fp = (filters().ptypes || []).filter((x) => NAT_PTYPES.some(([v]) => v === x));
   const types = natChecks("Lead types (tick one or more)", NAT_TYPES, ["pre_foreclosure"], "", () => reset());
   const ptypes = natChecks("Property types", NAT_PTYPES, fp, "Any property type", () => reset());
@@ -3756,18 +3983,18 @@ function openNational() {
   const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
     ...[2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n + "+ bedrooms" })));
   beds.value = String(filters().beds || 0);
-  const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " properties" })));
-  max.value = "50";
+  const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " at a time" })));
+  max.value = "25";
   const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
-  const pull = el("button", { type: "button", class: "primary small hidden", text: "Add to my map" });
+  const show = el("button", { type: "button", class: "primary small hidden", text: "Show them" });
   const msg = el("p", { class: "sub", role: "status" });
   const out = el("div");
   card.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Nationwide leads" }), close),
-    el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. Tick as many lead types and property types as you like; one search covers them all." }),
+    el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. Count them, then tick the homes you want and add just those to your pipeline." }),
     el("label", {}, "Where", place), whereMsg,
     types.node, ptypes.node, scope,
-    el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "How many to add (in total)", max),
-    el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, pull), msg, out);
+    el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "Homes to show", max),
+    el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, show), msg, out);
   wrap.append(card); document.body.append(wrap);
   let last = null;
   showWhere(); reset();
@@ -3788,55 +4015,99 @@ function openNational() {
     if (r.error) { msg.textContent = r.error; return; }
     if (r.practice) { msg.textContent = "Practice mode: no real search was run."; return; }
     last = r;
-    const n = Math.min(Number(r.count) || 0, Number(max.value));
-    msg.textContent = (Number(r.count) || 0).toLocaleString("en-US") + " found in " + where.label + (types.values().length > 1 || ptypes.values().length > 1 ? " across your picks" : "") + (r.cached ? " (checked earlier today)" : "") + "." + (r.note ? " " + r.note : "") +
-      (n ? " Adding " + n + (r.exempt ? " costs nothing (your account is exempt)."
-        : Math.min(n, Number(r.included_left) || 0) >= n ? " is included in your plan (" + Number(r.included_left) + " nationwide leads left this month)."
-        : (Number(r.included_left) > 0 ? ": " + Number(r.included_left) + " included in your plan, the other " + (n - Number(r.included_left)) : " costs") +
-          " $" + ((n - (Number(r.included_left) || 0)) * r.price).toFixed(2) + " from your BAP credits ($" + Number(r.price).toFixed(2) + " each; balance $" + Number(r.balance).toFixed(2) + ").") : "");
-    pull.classList.toggle("hidden", !n);
+    const n = Number(r.count) || 0;
+    msg.textContent = n.toLocaleString("en-US") + " found in " + where.label + (types.values().length > 1 || ptypes.values().length > 1 ? " across your picks" : "") + (r.cached ? " (checked earlier today)" : "") + "." + (r.note ? " " + r.note : "") +
+      (n ? " Tap Show them to see them, then tick the ones you want. Nothing is added or charged until you tap Add." : "") + (natRoomText(r.room) ? " " + natRoomText(r.room) : "");
+    show.classList.toggle("hidden", !n);
   };
-  max.onchange = () => { if (last) check.onclick(); };
-  pull.onclick = async () => {
+  // ---- the pick list: one tick box per home, Select all / Select none, and Add only the ticked ones ----
+  let offset = 0, money0 = null, room0 = null;
+  const rows = new Map();   // id -> { box, home, row, state }
+  const list = el("div", { style: "display:grid;gap:6px;margin-top:8px" });
+  const allBtn = el("button", { type: "button", class: "ghost small", text: "Select all" });
+  const noneBtn = el("button", { type: "button", class: "ghost small", text: "Select none" });
+  const addBtn = el("button", { type: "button", class: "primary small", text: "Add 0 ticked", disabled: true });
+  const pickMsg = el("p", { class: "sub", role: "status", style: "margin:4px 0 0" });
+  const roomMsg = el("p", { class: "sub", style: "margin:2px 0 0" });
+  const moreBtn = el("button", { type: "button", class: "small hidden", text: "Show more" });
+  const pipeBtn = el("button", { type: "button", class: "small hidden", text: "Open my pipeline" });
+  pipeBtn.onclick = () => { wrap.remove(); setView("pipe"); };
+  const ticked = () => [...rows.entries()].filter(([, x]) => x.box.checked && !x.box.disabled).map(([id]) => id);
+  const sumUp = () => {
+    const ids = ticked(), n = ids.length;
+    addBtn.textContent = n ? "Add " + n + " ticked" : "Add ticked"; addBtn.disabled = !n;
+    roomMsg.textContent = natRoomText(room0) || "";
+    if (!n || !money0) { pickMsg.textContent = n ? "" : "Tick the homes you want, then tap Add."; return; }
+    const pay = ids.filter((id) => !rows.get(id).home.paid_before).length, inc = Math.min(pay, Number(money0.included_left) || 0);
+    pickMsg.textContent = n + " ticked. " + (money0.exempt || !pay ? "Adding them costs nothing" + (money0.exempt ? " (your account is exempt)." : " (you'd pulled these before).")
+      : inc >= pay ? "Included in your plan (" + Number(money0.included_left) + " nationwide leads left this month)."
+      : (inc ? inc + " included in your plan, the other " + (pay - inc) : "They") + " cost $" + ((pay - inc) * Number(money0.price)).toFixed(2) + " from your BAP credits ($" + Number(money0.price).toFixed(2) + " each; balance $" + Number(money0.balance).toFixed(2) + ").");
+  };
+  allBtn.onclick = () => { for (const x of rows.values()) if (!x.box.disabled) x.box.checked = true; sumUp(); };
+  noneBtn.onclick = () => { for (const x of rows.values()) x.box.checked = false; sumUp(); };
+  const markIn = (x, text) => { x.box.checked = false; x.box.disabled = true; x.state.textContent = text; x.state.className = "badge"; x.row.style.opacity = ".7"; };
+  const addRow = (h) => {
+    if (rows.has(h.id)) return;
+    const where2 = [h.address_line, [h.city, h.state].filter(Boolean).join(", ")].filter(Boolean).join(", ") || "Property";
+    const facts = [h.ptype && PTYPE_LABELS[h.ptype] ? PTYPE_LABELS[h.ptype] : "", h.beds ? h.beds + " bd" : "", h.est_value ? "Value " + money(h.est_value) : "",
+      h.est_equity_pct != null ? Math.round(h.est_equity_pct) + "% equity" : "", h.out_of_state ? "out-of-state owner" : h.absentee ? "absentee owner" : ""].filter(Boolean).join(" · ");
+    const box = el("input", { type: "checkbox", "aria-label": "Add " + where2 });
+    const state = el("span", { class: "sub" });
+    const open = el("button", { type: "button", class: "small", text: "Open" });
+    open.onclick = () => { wrap.remove(); openDetail(h.id); };
+    const row = el("label", { style: "border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px;display:grid;grid-template-columns:auto 1fr auto;gap:3px 8px;align-items:start;background:var(--bg);cursor:pointer" },
+      box, el("div", { style: "display:grid;gap:3px" }, el("b", { text: where2 }), facts ? el("div", { class: "sub", text: facts }) : null,
+        (h.signals || []).length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...h.signals.map((t) => el("span", { class: "badge warn", text: t }))) : null, state), open);
+    const x = { box, home: h, row, state };
+    rows.set(h.id, x);
+    box.onchange = sumUp;
+    if (h.in_pipeline) markIn(x, "Already in your pipeline");
+    list.append(row);
+  };
+  const showPage = async (from) => {
     if (!ready()) return;
-    pull.disabled = true; msg.textContent = "Adding properties…";
-    const r = await natCall({ mode: "pull", ...ask(), max: Number(max.value) });
-    pull.disabled = false;
+    show.disabled = moreBtn.disabled = true; msg.textContent = "Getting the homes…";
+    const r = await natCall({ mode: "preview", ...ask(), max: Number(max.value), offset: from });
+    show.disabled = moreBtn.disabled = false;
     if (r.error) { msg.textContent = r.error; return; }
-    if (r.practice) { msg.textContent = "Practice mode: nothing was added or charged."; return; }
-    pull.classList.add("hidden");
-    out.textContent = "";
-    if (!Number(r.saved)) {   // nothing matched after the unit filter: say so plainly (nothing was added or charged)
-      msg.textContent = "None of these matched" + (Number(r.filtered_out) ? " (" + r.filtered_out + " had the wrong number of units)" : "") +
-        ", so nothing was added and nothing was charged. Try another property type or lead type.";
-      return;
-    }
-    const inPipe = Number(r.in_pipeline) || 0;
-    msg.textContent = r.saved + " properties added (" + r.new_homes + " new to BAP)" + (r.charged ? ", $" + Number(r.charged).toFixed(2) + " charged" : "") +
-      (Number(r.repeat) ? ", " + r.repeat + " you'd pulled before (no charge)" : "") + ". " +
-      (inPipe >= Number(r.saved) ? "They're saved in your pipeline, so you can come back to them any time."
-        : inPipe ? inPipe + " are saved in your pipeline. " + (r.pipeline_error || "")
-        : "They couldn't be saved to your pipeline: " + (r.pipeline_error || "unknown error") + ".") +
-      " They show on the map at the next refresh.";
-    const homes = r.homes && r.homes.length ? r.homes : (r.ids || []).map((id) => ({ id }));
-    const all = el("button", { type: "button", class: "small", text: "Open my pipeline" });
-    const allMsg = el("span", { class: "sub", role: "status" });
-    all.onclick = () => { wrap.remove(); setView("pipe"); };
-    const list = el("div", { style: "display:grid;gap:6px;margin-top:8px" });
-    for (const h of homes.slice(0, 250)) {
-      const where2 = [h.address_line, [h.city, h.state].filter(Boolean).join(", ")].filter(Boolean).join(", ") || "Property";
-      const facts = [h.ptype && PTYPE_LABELS[h.ptype] ? PTYPE_LABELS[h.ptype] : "", h.owner_name ? "Owner: " + title(h.owner_name) : "", h.est_value ? "Value " + money(h.est_value) : "",
-        h.est_equity_pct != null ? Math.round(h.est_equity_pct) + "% equity" : "", h.out_of_state ? "out-of-state owner" : h.absentee ? "absentee owner" : ""].filter(Boolean).join(" · ");
-      const open = el("button", { type: "button", class: "small", text: "Open" });
-      open.onclick = () => { wrap.remove(); openDetail(h.id); };
-      const card = el("div", { style: "border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px;display:grid;gap:3px;background:var(--bg)" },
-        el("div", { class: "row2", style: "justify-content:space-between;gap:8px;align-items:center" }, el("b", { text: where2 }), open),
-        facts ? el("div", { class: "sub", text: facts }) : null,
-        (h.signals || []).length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...h.signals.map((t) => el("span", { class: "badge warn", text: t }))) : null);
-      list.append(card);
-    }
-    out.append(el("div", { class: "row2", style: "gap:8px;margin-top:8px;flex-wrap:wrap" }, all, allMsg), list);
+    if (r.practice) { msg.textContent = "Practice mode: no real search was run, and nothing was added or charged."; return; }
+    if (!from) { rows.clear(); list.textContent = ""; out.textContent = "";
+      out.append(el("div", { class: "row2", style: "gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center" }, allBtn, noneBtn, addBtn, pipeBtn), pickMsg, roomMsg, list, moreBtn); }
+    money0 = r; room0 = r.room || room0;
+    offset = Number(r.offset || 0) + Number(r.size || max.value);
+    for (const h of r.homes || []) addRow(h);
+    const free = [...rows.values()].filter((x) => !x.box.disabled).length;
+    msg.textContent = rows.size ? "Showing " + rows.size + " homes" + (rows.size - free ? " (" + (rows.size - free) + " already in your pipeline)" : "") + ". Tick the ones you want and tap Add. Nothing is added or charged until then."
+      : "None of these matched" + (Number(r.filtered_out) ? " (" + r.filtered_out + " had the wrong number of units)" : "") + ". Try another property type or lead type.";
+    moreBtn.textContent = "Show " + Number(max.value) + " more"; moreBtn.classList.toggle("hidden", !r.more);
+    sumUp();
   };
+  show.onclick = () => showPage(0);
+  moreBtn.onclick = () => showPage(offset);
+  max.onchange = () => { if (rows.size) moreBtn.textContent = "Show " + Number(max.value) + " more"; };
+  addBtn.onclick = async () => {
+    const ids = ticked();
+    if (!ids.length) return;
+    addBtn.disabled = true; pickMsg.textContent = "Adding " + ids.length + "…";
+    const r = await natCall({ mode: "add", ids });
+    if (r.error) { pickMsg.textContent = r.error; sumUp(); pickMsg.textContent = r.error; return; }
+    if (r.practice) { pickMsg.textContent = "Practice mode: nothing was added or charged."; addBtn.disabled = false; return; }
+    for (const id of r.ids || []) if (rows.has(id)) markIn(rows.get(id), "Added to your pipeline");
+    room0 = r.room || room0;
+    if (money0 && !money0.exempt) money0 = { ...money0, included_left: Math.max(0, Number(money0.included_left) - (Number(r.added) - Number(r.repeat || 0))) };
+    sumUp();
+    pickMsg.textContent = (Number(r.added) || 0) + " added to your pipeline" + (r.charged ? ", $" + Number(r.charged).toFixed(2) + " charged" : "") +
+      (Number(r.already) ? ", " + r.already + " were already there" : "") + "." +
+      (r.pipeline_error ? " " + r.not_added + " weren't added and weren't charged: " + r.pipeline_error : " They show on the map at the next refresh.");
+    pipeBtn.classList.remove("hidden");
+  };
+}
+// the line about pipeline room under the pick list (null when there's no limit to mention); same words as the server's roomText
+function natRoomText(room) {
+  if (!room) return null;
+  if (room.total_cap != null) return "Free accounts keep up to " + room.total_cap + " leads in the pipeline; you have room for " + Math.max(0, room.total_cap - Number(room.total || 0)) + " more.";
+  if (room.per_day != null) return "You can add " + Math.max(0, room.per_day - Number(room.used_today || 0)) + " more leads to your pipeline today (" + room.per_day + " a day; it resets at midnight UTC, 6 PM Central).";
+  return null;
 }
 $("natBtn").onclick = openNational;
 /* ---------- niche presets: app.buybap.com/?niche=sober-living (from buybap.com/for/... pages, creators and social posts) ---------- */
@@ -3881,11 +4152,15 @@ if (NICHE_KEY) (function waitMap(tries) {
 (function moreMenu() {
   const more = $("vMore");
   const sheet = el("div", { id: "moreSheet", class: "moreSheet hidden", role: "menu", "aria-label": "More" });
-  for (const b of document.querySelectorAll("#views button.sec")) {
-    const i = el("button", { type: "button", role: "menuitem", text: b.textContent, "data-for": b.id });
-    i.onclick = () => { close(); b.click(); };
-    sheet.append(i);
+  function fill() {   // rebuilt when the tab order changes (what you want to do in BAP)
+    sheet.textContent = "";
+    for (const b of document.querySelectorAll("#views button.sec")) {
+      const i = el("button", { type: "button", role: "menuitem", text: b.textContent, "data-for": b.id });
+      i.onclick = () => { close(); b.click(); };
+      sheet.append(i);
+    }
   }
+  fill(); window.fillMoreSheet = fill;
   document.body.append(sheet);
   function close() { sheet.classList.add("hidden"); more.setAttribute("aria-expanded", "false"); }
   more.onclick = (e) => { e.stopPropagation(); const open = !sheet.classList.toggle("hidden"); more.setAttribute("aria-expanded", String(open)); if (open) sheet.querySelector("button")?.focus(); };
@@ -3925,7 +4200,7 @@ function updateBulk(keepWork) {
   const call = el("button", { class: "small primary hidden", type: "button", text: "Call selected" });
   const clear = el("button", { class: "link", type: "button", text: "Clear" });
   const msg = el("span", { class: "sub", role: "status" });
-  isBapOwner().then((yes) => { if (yes) call.classList.remove("hidden"); });
+  call.classList.remove("hidden");
   move.onclick = async () => {
     if (!sel.value) { msg.textContent = "Pick a stage first."; return; }
     const ids = [...pSel], label = STAGES[sel.value];
@@ -4120,15 +4395,31 @@ async function renderPipePanel(propertyId, pp) {
     pp.append(el("p", { class: "sub" }, "Skip traced " + when(data.traced_at) + ". ", again, " ", tmsg));
   }
   if (data.traced_at && !phones.length) pp.append(el("p", { class: "sub", text: "No phone numbers found for this owner." }));
+  // numbers are graded against the owner's name and address (Dec 2026): a namesake elsewhere is flagged, a stranger is hidden
+  if (data.hidden_phones > 0) pp.append(el("p", { class: "sub", text: data.hidden_phones + (data.hidden_phones === 1 ? " number" : " numbers") +
+    " hidden: the lookup returned someone with a different name at a different address, so it isn't this owner." }));
   if (phones.some((ph) => ph.litigator))
     pp.append(el("p", { class: "msg err", text: "Warning: a person on this lead is flagged as a TCPA litigator (sues over calls and texts). Don't call or text them; use mail." }));
   const aiSt = phones.length ? await aiLeadStatus(L.id) : null;
   for (const ph of phones) {
-    const flags = [ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
-      ph.opted_out ? "Asked not to be contacted" : null].filter(Boolean);
+    const flags = [ph.wrong_number ? "Wrong number" : null, ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
+      ph.opted_out ? "Asked not to be contacted" : null,
+      ph.match === "unconfirmed" ? "Unconfirmed: same name at a different address, check before calling" : null].filter(Boolean);
+    const matchNote = ph.match === "verified" ? "matches owner and address" : ph.match === "household" ? "lives at the owner's address" : null;
     const row = el("div", { class: "ctr" }, el("b", { text: fmtPhone(ph.value) }), " ",
-      el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type].filter(Boolean).join(", ") }), " ",
+      el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type, matchNote].filter(Boolean).join(", ") }), " ",
       ...flags.map((f) => el("span", { class: "badge warn", text: f })));
+    if (ph.id) {   // a wrong number is never dialed again (Call my list skips it, and its Call button goes away); undo if it was a mistake
+      const wn = el("button", { class: "link", type: "button", text: ph.wrong_number ? "Not a wrong number" : "Wrong number" });
+      const wm = el("span", { class: "sub", role: "status" });
+      wn.onclick = async () => {
+        wn.disabled = true;
+        const x = await sb.rpc("contact_point_set_wrong", { p_point: ph.id, p_wrong: !ph.wrong_number });
+        if (x.error || (x.data && x.data.ok === false)) { wn.disabled = false; wm.className = "msg err"; wm.textContent = (x.data && x.data.reason) || rpcErr(x) || "Couldn't save that."; return; }
+        renderPipePanel(propertyId, pp);
+      };
+      row.append(" ", wn, " ", wm);
+    }
     row.append(callRow(ph));
     if (textingOn) row.append(textPermissionRow(L.id, ph, () => renderPipePanel(propertyId, pp)));
     const aiRow = aiSt && aiSt.get(ph.id);
@@ -4153,10 +4444,9 @@ async function renderPipePanel(propertyId, pp) {
 
 
 /* ---------- calling: rules check + one-time terms, then tap-to-call (everyone) or a BAP-routed call (owner only for now) ---------- */
-const DIAL_TERMS = "BAP gives you tools to organize and place calls. You are responsible for following the law when you call, including the Telephone Consumer Protection Act (TCPA), " +
-  "the National and state Do Not Call lists, state telemarketing and calling-hour rules, and any recording or consent laws. " +
-  "BAP checks the Do Not Call flags it has and blocks calls outside 9am to 8pm, Monday to Saturday, in the seller's time zone, but it cannot verify permission and does not give legal advice. " +
-  "Never call anyone who asks you to stop. BAP is not responsible for the calls you make.";
+const DIAL_TERMS = "Only call people who have told you it's OK to call them. You decide that, and you're responsible for your calls and for following the calling laws where you and they are. " +
+  "BAP still skips numbers marked wrong, people who asked not to be contacted, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone.";
+const DIAL_ATTEST = "I have permission to call the people I call with BAP, and I'm responsible for my calls.";
 let bapOwnerP = null;
 /* ---------- calling and texting terms: one checkbox per company (owner or admin), logged with time, IP and browser ----------
    Needs migration 080. Until it's in, my_outreach_status errors and the old one-line terms above still apply. */
@@ -4439,7 +4729,7 @@ function callerIdBox(st) {
 const isBapOwner = () => (bapOwnerP = bapOwnerP || sb.rpc("is_bap_owner").then((r) => r.data === true).catch(() => false));
 function callRow(ph) {
   const frag = document.createDocumentFragment();
-  if (!ph.id || ph.on_dnc || ph.litigator || ph.deceased || ph.opted_out) return frag;
+  if (!ph.id || ph.wrong_number || ph.on_dnc || ph.litigator || ph.deceased || ph.opted_out) return frag;
   const box = el("div", { class: "row2", style: "width:100%;margin-top:6px;flex-wrap:wrap;gap:8px;align-items:center" });
   const msg = el("span", { class: "sub", role: "status" });
   const termsBox = el("div", { style: "width:100%" });
@@ -4457,8 +4747,8 @@ function callRow(ph) {
       if (r.error) { msg.className = "msg err"; msg.textContent = r.error.message; accept.disabled = false; return; }
       termsBox.textContent = ""; again();
     };
-    termsBox.append(el("div", { class: "panel", style: "margin-top:6px;padding:10px" }, el("b", { text: "Calling terms" }), el("p", { class: "sub", text: DIAL_TERMS }),
-      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: "I understand and accept responsibility for my calls." })), el("div", { class: "row2", style: "margin-top:8px" }, accept)));
+    termsBox.append(el("div", { class: "panel", style: "margin-top:6px;padding:10px" }, el("b", { text: "Before you call" }), el("p", { class: "sub", text: DIAL_TERMS }),
+      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: DIAL_ATTEST })), el("div", { class: "row2", style: "margin-top:8px" }, accept)));
   };
   const run = async (via) => {
     callBtn.disabled = bapBtn.disabled = true; msg.className = "sub"; msg.textContent = "Checking the rules…";
@@ -4466,7 +4756,8 @@ function callRow(ph) {
     if (via === "bap") { const r = await sb.functions.invoke("crm-dial", { body: { point_id: ph.id } }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't start the call." }; }
     else { const r = await sb.rpc("dial_check", { p_point: ph.id }); d = r.data || { ok: false, reason: (r.error && r.error.message) || "Couldn't check the rules." }; }
     callBtn.disabled = bapBtn.disabled = false;
-    if (d.needs_terms || d.needs_registration || d.needs_personal || d.needs_state) {
+    if (d.needs_terms) { msg.textContent = ""; showTerms(() => run(via)); return; }   // the one gate: their own permission box
+    if (d.needs_registration || d.needs_personal || d.needs_state) {
       msg.className = "sub"; msg.textContent = d.needs_registration || d.needs_state ? d.reason : "";
       if (d.needs_terms && !(await sb.rpc("my_outreach_status")).data) { showTerms(() => run(via)); return; }   // before migration 080
       termsBox.textContent = ""; termsBox.append(await outreachTermsForm(() => { termsBox.textContent = ""; run(via); }, d.state)); return;
@@ -4488,7 +4779,7 @@ function callRow(ph) {
   box.append(callBtn, bapBtn, stopBtn, msg, termsBox); frag.append(box); return frag;
 }
 
-/* ---------- list dialer: "Call my list" (owner only for now) ----------
+/* ---------- list dialer: "Call my list" (members, on their own prepaid credits; BAP's own workspace free) ----------
    You answer your cell once and stay on the line. BAP dials one lead at a time, hangs up on voicemail, and connects a lead
    only when a person answers. After each conversation you pick an outcome and it moves on. Nothing dials unless real
    dialing is switched on server-side (CRM_DIAL_LIVE); until then this runs in practice mode. */
@@ -4515,7 +4806,19 @@ async function dialInvoke(body) {
   const r = await sb.functions.invoke("crm-dial", { body });
   return r.data || { ok: false, reason: (r.error && r.error.message) || "Something went wrong." };
 }
-const DIAL_OUTCOMES = [["talked", "Talked"], ["callback", "Call back tomorrow"], ["not_interested", "Not interested"], ["wrong_number", "Wrong number"], ["dnc", "Asked not to be called"]];
+const DIAL_OUTCOMES = [["talked", "Talked"], ["callback", "Call back"], ["not_interested", "Not interested"], ["voicemail", "Voicemail"],
+  ["no_answer", "No answer"], ["wrong_number", "Wrong number"], ["dnc", "Asked not to be called"]];
+const ymd = (t) => t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+const cents = (v) => { const c = Math.round(Number(v || 0) * 100); return c < 100 ? c + "¢" : "$" + (c / 100).toFixed(2); };
+// what calling costs this account, from dial_quote (members: plan dials first, then credits; BAP's own workspace: free)
+function dialPriceText(q) {
+  if (!q || q.exempt || q.practice) return "";   // practice mode simulates dial_quote; show no made-up price
+  const inc = Number(q.included_dials || 0);
+  return (inc > 0 ? "Your plan covers " + inc.toLocaleString("en-US") + " more dials this month, then " + cents(q.price_per_dial) + " a dial" : cents(q.price_per_dial) + " a dial") +
+    ", plus " + cents(q.price_per_min) + " a minute while you're connected. " +
+    (q.enough ? "When you start, up to " + q.minutes + " minutes are held from your $" + Number(q.balance || 0).toFixed(2) + " in credits; you pay only for what you use."
+      : "You have $" + Number(q.balance || 0).toFixed(2) + " in credits; add credits to start.");
+}
 function openListDialer(opts) {
   opts = opts || {};
   stopDialPoll();   // reopening builds a fresh panel; an old timer would keep updating the detached one
@@ -4541,10 +4844,12 @@ function openListDialer(opts) {
     modeSel.onchange = () => { try { localStorage.setItem("bapDialMode", modeSel.value); } catch (e) { /* optional */ } };
     body.append(el("p", { class: "sub", text: (ids ? "Dials " + label : "Dials the leads in " + label + (dueOnly ? " that are due for follow-up" : "")) +
       ", one at a time, up to 50 calls. Voicemails and no-answers are skipped on their own, and a lead is connected to you only when a person answers. " +
-      "Numbers on the Do Not Call list, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone, are skipped automatically." }),
+      "Numbers marked wrong, people who asked not to be contacted, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone are skipped automatically." }),
       el("label", { style: "display:block;margin:6px 0" }, "Dial using ", modeSel));
     if (last && last.note) body.append(el("p", { class: "sub", text: "Last session: " + last.note + " " + (last.dials || 0) + " calls placed." }));
-    body.append(start);
+    const priceLine = el("p", { class: "sub" });
+    sb.rpc("dial_quote").then(({ data: q }) => { priceLine.textContent = dialPriceText(q); }, () => {});
+    body.append(priceLine, start);
     start.onclick = async () => {
       const mode = modeSel.value;
       start.disabled = true; say("Checking your list…");
@@ -4558,6 +4863,14 @@ function openListDialer(opts) {
       const d = await dialInvoke({ action: "list_start", stages, due_only: dueOnly, mode, ...(ids ? { lead_ids: ids } : {}) });
       start.disabled = false;
       if (d.needs_terms) { say(""); termsView(); return; }
+      if (d.needs_membership) { say(""); gateView("member", d); return; }
+      if (d.needs_credits) { say(""); gateView("credits", d); return; }
+      if (d.needs_cell) { modeSel.value = "browser"; say((d.reason || "") + " I switched it to your computer's microphone; press Start dialing again.", true); return; }
+      if (d.needs_outreach) { say(""); body.textContent = ""; body.append(el("p", { class: "sub", text: d.reason || "" }), await outreachTermsForm(() => idleView(null)), backBtn()); return; }
+      if (d.needs_caller_id) {
+        say(""); const st = (await sb.rpc("my_outreach_status")).data || {};
+        body.textContent = ""; body.append(el("p", { class: "sub", text: d.reason || "" }), callerIdBox(st), backBtn()); return;
+      }
       if (d.ok === false) { say(d.reason || "Couldn't start.", true); return; }
       say(d.message || (d.practice ? "Practice mode: nothing was dialed." : mode === "browser" ? "Connecting your computer's audio…" : "Calling your cell now."));
       if (mode === "browser" && !d.practice && d.session_id) await openBrowserLine(d.session_id);
@@ -4576,6 +4889,61 @@ function openListDialer(opts) {
       bapCall.on("disconnect", () => { releaseBrowserLine(); refresh(); });
     } catch (e) { say("Couldn't open your computer's audio: " + ((e && e.message) || e), true); await dialInvoke({ action: "list_control", op: "stop" }); }
   };
+  const backBtn = () => { const b = el("button", { class: "small", type: "button", text: "Back" }); b.onclick = () => { say(""); idleView(null); }; return b; };
+  // the paywall, not a lockout: free accounts see the plans, members out of credits can add them right here
+  const gateView = (kind, d) => {
+    body.textContent = "";
+    if (kind === "member") {
+      body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Call my list is for BAP members." })),
+        el("p", { class: "sub", text: "Members get dials included every month, then pay 5¢ a dial and 5¢ a connected minute from prepaid credits." }));
+      if (NATIVE) { body.append(el("p", { class: "sub", text: "Plans are managed in your BAP account on the web." }), backBtn()); return; }
+      const go = el("button", { class: "primary small", type: "button", text: "See plans" });
+      go.onclick = () => { stopDialPoll(); host.classList.add("hidden"); setView("acct"); };
+      body.append(el("div", { class: "row2", style: "gap:6px" }, go, backBtn()));
+      return;
+    }
+    body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Add credits to start calling." })), el("p", { class: "sub", text: (d && d.reason) || "" }));
+    if (NATIVE) { body.append(el("p", { class: "sub", text: "Credits are managed in your BAP account on the web." }), backBtn()); return; }
+    const row = el("div", { class: "row2", style: "gap:6px;flex-wrap:wrap" });
+    for (const dollars of CREDIT_PACKS) {
+      const c = el("button", { class: "ghost small", type: "button", text: "Add $" + dollars + " credits" });
+      c.onclick = async () => { await sb.rpc("ensure_org"); billingGo("stripe-checkout", { kind: "credits", pack: dollars }, msg); }; row.append(c);
+    }
+    row.append(backBtn()); body.append(row);
+  };
+  // wrap-up: notes and the call-back date survive the once-a-second refresh (the box is kept, not rebuilt, for the same call)
+  let wrapEl = null;
+  const wrapFor = (c) => {
+    if (!wrapEl || wrapEl._q !== c.queue_id) {
+      const t = new Date(); t.setDate(t.getDate() + 1);
+      const note = el("textarea", { rows: "2", maxlength: "2000", placeholder: "Notes from this call (saved to the lead's history)", "aria-label": "Call notes", style: "width:100%;margin:6px 0 4px" });
+      const when = el("input", { type: "date", value: ymd(t), min: ymd(new Date()), "aria-label": "Call back on" });
+      const btns = el("div", { class: "row2", style: "flex-wrap:wrap;gap:6px;margin:6px 0" });
+      wrapEl = el("div", {}, note, el("label", { class: "sub", style: "display:block" }, "Call back on ", when), btns);
+      Object.assign(wrapEl, { _q: c.queue_id, _note: note, _when: when, _btns: btns, _ended: null });
+    }
+    const w = wrapEl;
+    if (w._ended !== !!c.ended) {
+      w._ended = !!c.ended; w._btns.textContent = "";
+      if (c.ended) for (const [v, t] of DIAL_OUTCOMES) {
+        const b = el("button", { class: v === "talked" ? "primary small" : "small", type: "button", text: t });
+        b.onclick = async () => {
+          const all = w._btns.querySelectorAll("button"); all.forEach((x) => { x.disabled = true; });
+          let cb = null;
+          if (v === "callback") {   // 9am on the day picked (or an hour from now, if that has passed)
+            const [y, m, dd] = String(w._when.value || "").split("-").map(Number);
+            const at = y ? new Date(y, m - 1, dd, 9, 0, 0) : new Date(Date.now() + 86400000);
+            cb = new Date(Math.max(at.getTime(), Date.now() + 3600000)).toISOString();
+          }
+          const r = await sb.rpc("dial_wrapup", { p_queue_id: c.queue_id, p_outcome: v, p_note: w._note.value.trim() || null, p_callback_at: cb });
+          if (r.error || (r.data && r.data.ok === false)) { say((r.data && r.data.reason) || (r.error && r.error.message) || "Couldn't save.", true); all.forEach((x) => { x.disabled = false; }); return; }
+          say(""); wrapEl = null; control("resume");
+        };
+        w._btns.append(b);
+      }
+    }
+    return w;
+  };
   const termsView = () => {
     body.textContent = "";
     const ok = el("input", { type: "checkbox" }), accept = el("button", { class: "primary small", type: "button", text: "Accept and continue" });
@@ -4585,8 +4953,8 @@ function openListDialer(opts) {
       if (r.error) { say(r.error.message, true); return; }
       say(""); idleView(null);
     };
-    body.append(el("b", { text: "Calling terms" }), el("p", { class: "sub", text: DIAL_TERMS }),
-      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: "I understand and accept responsibility for my calls." })), el("div", { class: "row2", style: "margin-top:8px" }, accept));
+    body.append(el("b", { text: "Before you call" }), el("p", { class: "sub", text: DIAL_TERMS }),
+      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, ok, el("span", { text: DIAL_ATTEST })), el("div", { class: "row2", style: "margin-top:8px" }, accept));
   };
   const control = async (op) => {
     const d = await dialInvoke({ action: "list_control", op });
@@ -4594,8 +4962,10 @@ function openListDialer(opts) {
     if (op === "stop") releaseBrowserLine();
     refresh();
   };
+  const topBox = el("div"), wrapHost = el("div"), endBox = el("div");
   const runView = (s) => {
-    body.textContent = "";
+    if (topBox.parentNode !== body) { body.textContent = ""; body.append(topBox, wrapHost, endBox); }
+    topBox.textContent = ""; endBox.textContent = "";
     const c = s.current, k = s.counts || {};
     if (s.status === "wrapup" && prevDialStatus !== "wrapup") dialChime();   // a person answered
     prevDialStatus = s.status;
@@ -4603,33 +4973,22 @@ function openListDialer(opts) {
       : s.status === "paused" ? "Paused. The call in progress will finish, then it waits."
       : s.status === "wrapup" ? (c && c.ended ? "Pick an outcome to continue." : "Connected. Talk to them; the outcome buttons appear when they hang up.")
       : c ? "Dialing " + fmtP(c.phone) + "…" : "Dialing the next number…";
-    body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: status })),
+    topBox.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: status })),
       el("p", { class: "sub", style: "margin:0 0 8px", text: (s.dials || 0) + " of " + s.max_dials + " calls · " + (k.voicemail || 0) + " voicemail · " + (k.no_answer || 0) + " no answer · " +
         (k.done || 0) + " reached · " + (k.queued || 0) + " left" }));
-    if (c) body.append(el("div", { class: "note", style: "margin:6px 0" }, el("b", { text: c.name && !/^New contact/.test(c.name) ? c.name : "Owner" }), " ", fmtP(c.phone),
+    if (c) topBox.append(el("div", { class: "note", style: "margin:6px 0" }, el("b", { text: c.name && !/^New contact/.test(c.name) ? c.name : "Owner" }), " ", fmtP(c.phone),
       el("div", { class: "sub", text: c.address || "" })));
-    if (s.status === "wrapup" && c && c.ended) {
-      const row = el("div", { class: "row2", style: "flex-wrap:wrap;gap:6px;margin:6px 0" });
-      for (const [v, t] of DIAL_OUTCOMES) {
-        const b = el("button", { class: v === "talked" ? "primary small" : "small", type: "button", text: t });
-        b.onclick = async () => {
-          row.querySelectorAll("button").forEach((x) => { x.disabled = true; });
-          const r = await sb.rpc("dial_wrapup", { p_queue_id: c.queue_id, p_outcome: v });
-          if (r.error || (r.data && r.data.ok === false)) { say((r.data && r.data.reason) || (r.error && r.error.message) || "Couldn't save.", true); refresh(); return; }
-          control("resume");
-        };
-        row.append(b);
-      }
-      body.append(row);
-    }
+    if (s.status === "wrapup" && c && c.queue_id) { const w = wrapFor(c); if (wrapHost.firstChild !== w) { wrapHost.textContent = ""; wrapHost.append(w); } }
+    else wrapHost.textContent = "";
     const ctl = el("div", { class: "row2", style: "gap:6px;margin-top:6px" });
     if (s.status === "live") { const p = el("button", { class: "small", type: "button", text: "Pause" }); p.onclick = () => control("pause"); ctl.append(p); }
     if (s.status === "paused") { const r = el("button", { class: "small primary", type: "button", text: "Resume" }); r.onclick = () => control("resume"); ctl.append(r); }
     if (s.mode === "browser" && bapCall) { const m = el("button", { class: "small", type: "button", text: bapCall.isMuted() ? "Unmute" : "Mute" }); m.onclick = () => { bapCall.mute(!bapCall.isMuted()); m.textContent = bapCall.isMuted() ? "Unmute" : "Mute"; }; ctl.append(m); }
     const st = el("button", { class: "small", type: "button", text: "Stop" }); st.onclick = () => { if (confirm("Stop dialing and hang up?")) control("stop"); }; ctl.append(st);
-    body.append(ctl);
-    if ((s.recent || []).length) body.append(el("ul", { class: "hist", style: "margin-top:8px" }, ...s.recent.map((x) =>
-      el("li", {}, [x.name && !/^New contact/.test(x.name) ? x.name : fmtP(x.phone), ({ voicemail: "voicemail", no_answer: "no answer", failed: "failed", blocked: "skipped: " + (x.reason || ""), skipped: "skipped",
+    if (s.price_per_min > 0) ctl.append(el("span", { class: "sub", style: "align-self:center", text: (s.minutes_used || 0) + " of " + (s.minutes_reserved || 0) + " held minutes used" }));
+    endBox.append(ctl);
+    if ((s.recent || []).length) endBox.append(el("ul", { class: "hist", style: "margin-top:8px" }, ...s.recent.map((x) =>
+      el("li", {}, [x.name && !/^New contact/.test(x.name) ? x.name : fmtP(x.phone), ({ voicemail: "voicemail", no_answer: "no answer", wrong: "wrong number", failed: "failed", blocked: "skipped: " + (x.reason || ""), skipped: "skipped",
         done: ({ talked: "talked", callback: "call back", not_interested: "not interested", wrong_number: "wrong number", dnc: "do not call" })[x.outcome] || "done" })[x.status] || x.status].join(" · ")))));
   };
   async function refresh() {
@@ -4647,8 +5006,8 @@ function openListDialer(opts) {
 }
 (function wireListDialer() {
   const b = $("pDialBtn"); if (!b) return;
-  b.onclick = openListDialer;
-  isBapOwner().then((yes) => { if (yes) b.classList.remove("hidden"); });
+  b.onclick = () => openListDialer();
+  b.classList.remove("hidden");
 })();
 
 /* ---------- Today: what to do right now ----------
@@ -4700,7 +5059,7 @@ async function loadToday() {
     const ids = due.filter((r) => (r.phones || 0) > 0).map((r) => r.lead_id);
     const head = el("div", { class: "tHead" }, el("h3", { text: "Follow up today (" + due.length + ")" }));
     const acts = el("span", { class: "row2" });
-    if (ids.length) { const call = el("button", { class: "small primary hidden", type: "button", text: "Call these" }); call.onclick = () => { setView("pipe"); openListDialer({ leadIds: ids }); }; acts.append(call); isBapOwner().then((yes) => { if (yes) call.classList.remove("hidden"); }); }
+    if (ids.length) { const call = el("button", { class: "small primary hidden", type: "button", text: "Call these" }); call.onclick = () => { setView("pipe"); openListDialer({ leadIds: ids }); }; acts.append(call); call.classList.remove("hidden"); }
     const all = el("button", { class: "link", type: "button", text: "See all in Pipeline" }); all.onclick = () => { pStage = due.some(isOverdue) ? "overdue" : "active"; setView("pipe"); };
     acts.append(all); head.append(acts);
     const card = el("div", { class: "tCard" }, head);
@@ -5673,12 +6032,12 @@ function draftLetterRow(d, setup) {
 // the return address and phone printed on every piece: mailing is ready once these are saved and practice mode is off
 const mailReady = (m) => !!(m && m.enabled && !m.practice_mode && m.return_line1 && m.callback_phone && m.return_name);
 // free preview of BAP's standard piece for one owner, in a new window (or right here when pop-ups are blocked)
-async function previewPiece(propertyId, pieceVal, msg, setup, offer) {
+async function previewPiece(propertyId, pieceVal, msg, setup, offer, message) {
   msg.textContent = "Building preview…";
   // open the window inside the tap itself: iPhone Safari blocks a window opened after a wait, so nothing appeared
   const w = window.open("", "_blank");
   if (w) w.document.write("<p style='font:16px system-ui;padding:20px'>Building your preview…</p>");
-  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal, ...(offer ? { offer } : {}) } });
+  const r = await sb.functions.invoke("crm-mail?task=preview", { body: { property_id: propertyId, piece: pieceVal, ...(offer ? { offer } : {}), ...(message !== undefined ? { message: message || "" } : {}) } });
   if (r.error) { if (w) w.close(); msg.textContent = "Couldn't preview: " + r.error.message; return; }
   const miss = (r.data.missing || []);
   msg.textContent = [r.data.to ? "" : "Heads up: the owner's mailing address can't be read, so this one can't be mailed.",
@@ -5749,6 +6108,54 @@ function mailSetupForm(setup, msg, mo, pieceVal, after) {
     setup.textContent = ""; await after(Object.assign(m, r.data));
   };
 }
+// What the handwritten note on the postcard says (Dec 8 2026, migration 132 / crm-mail v23). Aaron, a builder mailing
+// people who just bought land, asked how to make the card stop saying "buy your house". Standard is BAP's note (it says
+// "land" for lots and acreage); Builder and My own words save org_mailing.postcard_message, used on every card after.
+const CARD_MSG_MAX = 200;
+const CARD_MSG_BUILDER = "Hi,\nCongratulations on your land at {street}. I build homes in this area. If you're planning to build, I'd be glad to walk the lot with you and give you a free quote.";
+function cardMessageBox(mo, canEdit) {
+  const saved = (mo && mo.postcard_message) || "";
+  const pick = el("select", {},
+    el("option", { value: "std", text: "Standard: I'd like to buy your house (or land)" }),
+    el("option", { value: "build", text: "Builder: congratulations on your land, I build homes" }),
+    el("option", { value: "own", text: "My own words" }));
+  pick.value = !saved ? "std" : saved === CARD_MSG_BUILDER ? "build" : "own";
+  const ta = el("textarea", { rows: 4, maxlength: String(CARD_MSG_MAX), style: "width:100%;margin-top:6px" });
+  ta.value = saved || CARD_MSG_BUILDER;
+  const count = el("span", { class: "sub" });
+  const save = el("button", { class: "small", type: "button", text: "Save card message" });
+  const msg = el("span", { class: "sub", role: "status" });
+  const edit = el("div", {}, ta, el("div", { class: "row2", style: "gap:8px;align-items:center" }, count, save, msg),
+    el("p", { class: "sub", style: "margin:2px 0 0", text: "{street} and {city} fill in each property. Short is best: " + CARD_MSG_MAX + " characters at most." }));
+  const show = () => { edit.style.display = pick.value === "std" ? "none" : ""; count.textContent = ta.value.length + "/" + CARD_MSG_MAX; };
+  pick.onchange = () => { if (pick.value === "build") ta.value = CARD_MSG_BUILDER; show(); if (pick.value === "own") ta.focus(); else store(); };
+  ta.oninput = () => { if (pick.value === "build" && ta.value !== CARD_MSG_BUILDER) pick.value = "own"; show(); };
+  const value = () => pick.value === "std" ? null : (ta.value.trim() ? ta.value.trim().slice(0, CARD_MSG_MAX) : null);
+  async function store() {
+    if (!canEdit) { msg.className = "msg err"; msg.textContent = "Only your company's owner or an admin can change it."; return; }
+    msg.className = "sub"; msg.textContent = "Saving…"; save.disabled = true;
+    const v = value();
+    const { data: cur } = await sb.from("org_mailing").select("org_id").maybeSingle();
+    let r;
+    if (cur) r = await sb.from("org_mailing").update({ postcard_message: v, updated_at: new Date().toISOString() }).eq("org_id", cur.org_id).select().single();
+    else {
+      const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single();
+      r = await sb.from("org_mailing").insert({ org_id: mem.org_id, enabled: true, practice_mode: false, postcard_message: v }).select().single();
+    }
+    save.disabled = false;
+    if (r.error) { msg.className = "msg err"; msg.textContent = mailSaveErr(r.error); return; }
+    if (mo) mo.postcard_message = v;
+    last = v;
+    msg.textContent = v ? "Saved. Your cards say this from now on." : "Saved. Your cards use the standard note.";
+  }
+  let last = saved || null;
+  save.onclick = store;
+  show();
+  const box = el("div", { style: "margin-top:6px" }, el("label", {}, "What the card says", pick), edit);
+  // before mailing: save a picked or typed message that wasn't saved yet, so the card mails what the preview showed
+  const saveIfChanged = async () => { if (value() !== last) await store(); return value() === last; };
+  return { box, value, saveIfChanged };
+}
 // Account > Mailing setup: see and change the return name, phone, address and usual piece any time (Dec 3 2026).
 // Before this, the setup form only showed until the first save, so a wrong or rejected address could never be fixed.
 async function mailingPanel(uid, savedNote) {
@@ -5771,7 +6178,7 @@ async function mailingPanel(uid, savedNote) {
   const fm = mailAddressFields(mo, true);
   const msg = el("span", { class: "sub", role: "status", text: savedNote || "" });
   const save = el("button", { class: "primary small", type: "button", text: "Save mailing setup" });
-  host.append(fm.note, fm.grid, el("div", { class: "row2", style: "gap:8px" }, save, msg));
+  host.append(fm.note, fm.grid, el("div", { class: "row2", style: "gap:8px" }, save, msg), cardMessageBox(mo, true).box);
   save.onclick = async () => {
     const x = fm.read(); if (x.error) { msg.className = "msg err"; msg.textContent = x.error; return; }
     save.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
@@ -5840,11 +6247,13 @@ async function readIn(table, cols, col, ids) {
 // what BAP knows about each lead that decides what the blitz can do for it
 async function blitzFacts(rows) {
   const lids = rows.map((r) => r.lead_id), pids = rows.map((r) => r.property_id);
-  const [leads, props, outs, contacts] = await Promise.all([
+  const [leads, props, outs, contactsAll] = await Promise.all([
     readIn("leads", "id, property_id, source, do_not_mail, market_deal_id", "id", lids),
     readIn("properties", "id, address_line, owner_name, owner_mail_addr", "id", pids),
     readIn("mail_outbox", "id, property_id, piece, status, to_name, to_address, body_html", "property_id", pids),
-    readIn("contacts", "id, lead_id, litigator, deceased", "lead_id", lids)]);
+    readIn("contacts", "id, lead_id, litigator, deceased, match", "lead_id", lids)]);
+  // a number the trace vendor gave for a namesake at another address isn't the owner's, so it doesn't count (Dec 2026)
+  const contacts = contactsAll.filter((c) => c.match !== "mismatch" && c.match !== "unconfirmed");
   const points = contacts.length ? await readIn("contact_points", "id, contact_id, kind, value, opted_out_at", "contact_id", contacts.map((c) => c.id)) : [];
   const phoneIds = points.filter((p) => p.kind === "phone").map((p) => p.id);
   const consents = phoneIds.length ? await readIn("consents", "contact_point_id, kind, revoked_at", "contact_point_id", phoneIds) : [];
@@ -6070,17 +6479,19 @@ async function renderMailSection(leadId, propertyId, dp, ws, saved) {
   });
   offerAmt.addEventListener("input", () => { offerAmt.dataset.touched = "1"; });
   const { data: drafts } = await draftsP.then((r) => r, () => ({ data: [] }));
+  let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
+  const cardMsg = cardMessageBox(mo, true);
   for (const d of drafts || []) dp.append(draftLetterRow(d, setup));
   if (drafts && drafts.length) dp.append(el("p", { class: "sub", style: "margin:8px 0 4px", text: "Or send BAP's standard piece:" }));
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Printed and mailed to the owner's mailing address. Your phone number goes on it; replies come to you." }),
-    el("label", {}, "What to send", piece),
+    el("label", {}, "What to send", piece), cardMsg.box,
     el("label", { style: "display:flex;gap:6px;align-items:center;margin-top:6px;font-weight:400" }, offerOn, "Put my cash offer on this card"), offerBox,
     el("div", { class: "row2", style: "margin-top:6px" }, prev, send, msg), setup);
-  let { data: mo } = await sb.from("org_mailing").select("*").maybeSingle();
-  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup, offerVal());
+  prev.onclick = () => previewPiece(propertyId, piece.value, msg, setup, offerVal(), cardMsg.value());
   const doSend = async () => {
     const amt = offerVal();
     if (offerOn.checked && (amt == null || amt < 1000)) { offerCheck(); msg.textContent = "Enter your cash offer, or untick it."; return; }
+    if (!(await cardMsg.saveIfChanged())) { msg.textContent = "Couldn't save what the card says, so nothing was mailed."; return; }
     send.disabled = true; msg.textContent = "Adding to today's mail…";
     const r = await sb.rpc("mail_queue", { p_property_ids: [propertyId], p_template: "cash_offer_1", p_piece: piece.value, ...(amt ? { p_offer: amt } : {}) });
     send.disabled = false;

@@ -25,7 +25,9 @@
     "client_secret_basic"
   ],
   "scopes_supported": [
-    "bap.read"
+    "bap.read",
+    "bap.write",
+    "bap.spend"
   ],
   "service_documentation": "https://app.buybap.com/"
 }
