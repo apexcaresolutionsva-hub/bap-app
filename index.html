@@ -4154,7 +4154,7 @@ function updateBulk(keepWork) {
   const call = el("button", { class: "small primary hidden", type: "button", text: "Call selected" });
   const clear = el("button", { class: "link", type: "button", text: "Clear" });
   const msg = el("span", { class: "sub", role: "status" });
-  isBapOwner().then((yes) => { if (yes) call.classList.remove("hidden"); });
+  call.classList.remove("hidden");
   move.onclick = async () => {
     if (!sel.value) { msg.textContent = "Pick a stage first."; return; }
     const ids = [...pSel], label = STAGES[sel.value];
@@ -4355,13 +4355,24 @@ async function renderPipePanel(propertyId, pp) {
   if (phones.some((ph) => ph.litigator))
     pp.append(el("p", { class: "msg err", text: "Warning: a person on this lead is flagged as a TCPA litigator (sues over calls and texts). Don't call or text them; use mail." }));
   for (const ph of phones) {
-    const flags = [ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
+    const flags = [ph.wrong_number ? "Wrong number" : null, ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
       ph.opted_out ? "Asked not to be contacted" : null,
       ph.match === "unconfirmed" ? "Unconfirmed: same name at a different address, check before calling" : null].filter(Boolean);
     const matchNote = ph.match === "verified" ? "matches owner and address" : ph.match === "household" ? "lives at the owner's address" : null;
     const row = el("div", { class: "ctr" }, el("b", { text: fmtPhone(ph.value) }), " ",
       el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type, matchNote].filter(Boolean).join(", ") }), " ",
       ...flags.map((f) => el("span", { class: "badge warn", text: f })));
+    if (ph.id) {   // a wrong number is never dialed again (Call my list skips it, and its Call button goes away); undo if it was a mistake
+      const wn = el("button", { class: "link", type: "button", text: ph.wrong_number ? "Not a wrong number" : "Wrong number" });
+      const wm = el("span", { class: "sub", role: "status" });
+      wn.onclick = async () => {
+        wn.disabled = true;
+        const x = await sb.rpc("contact_point_set_wrong", { p_point: ph.id, p_wrong: !ph.wrong_number });
+        if (x.error || (x.data && x.data.ok === false)) { wn.disabled = false; wm.className = "msg err"; wm.textContent = (x.data && x.data.reason) || rpcErr(x) || "Couldn't save that."; return; }
+        renderPipePanel(propertyId, pp);
+      };
+      row.append(" ", wn, " ", wm);
+    }
     row.append(callRow(ph));
     if (textingOn) row.append(textPermissionRow(L.id, ph, () => renderPipePanel(propertyId, pp)));
     pp.append(row);
@@ -4670,7 +4681,7 @@ function callerIdBox(st) {
 const isBapOwner = () => (bapOwnerP = bapOwnerP || sb.rpc("is_bap_owner").then((r) => r.data === true).catch(() => false));
 function callRow(ph) {
   const frag = document.createDocumentFragment();
-  if (!ph.id || ph.on_dnc || ph.litigator || ph.deceased || ph.opted_out) return frag;
+  if (!ph.id || ph.wrong_number || ph.on_dnc || ph.litigator || ph.deceased || ph.opted_out) return frag;
   const box = el("div", { class: "row2", style: "width:100%;margin-top:6px;flex-wrap:wrap;gap:8px;align-items:center" });
   const msg = el("span", { class: "sub", role: "status" });
   const termsBox = el("div", { style: "width:100%" });
@@ -4719,7 +4730,7 @@ function callRow(ph) {
   box.append(callBtn, bapBtn, stopBtn, msg, termsBox); frag.append(box); return frag;
 }
 
-/* ---------- list dialer: "Call my list" (owner only for now) ----------
+/* ---------- list dialer: "Call my list" (members, on their own prepaid credits; BAP's own workspace free) ----------
    You answer your cell once and stay on the line. BAP dials one lead at a time, hangs up on voicemail, and connects a lead
    only when a person answers. After each conversation you pick an outcome and it moves on. Nothing dials unless real
    dialing is switched on server-side (CRM_DIAL_LIVE); until then this runs in practice mode. */
@@ -4746,7 +4757,20 @@ async function dialInvoke(body) {
   const r = await sb.functions.invoke("crm-dial", { body });
   return r.data || { ok: false, reason: (r.error && r.error.message) || "Something went wrong." };
 }
-const DIAL_OUTCOMES = [["talked", "Talked"], ["callback", "Call back tomorrow"], ["not_interested", "Not interested"], ["wrong_number", "Wrong number"], ["dnc", "Asked not to be called"]];
+const DIAL_OUTCOMES = [["talked", "Talked"], ["callback", "Call back"], ["not_interested", "Not interested"], ["voicemail", "Voicemail"],
+  ["no_answer", "No answer"], ["wrong_number", "Wrong number"], ["dnc", "Asked not to be called"]];
+const ymd = (t) => t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0");
+const cents = (v) => { const c = Math.round(Number(v || 0) * 100); return c < 100 ? c + "¢" : "$" + (c / 100).toFixed(2); };
+// what calling costs this account, from dial_quote (members: plan dials first, then credits; BAP's own workspace: free)
+function dialPriceText(q) {
+  if (!q || q.exempt) return "";
+  if (!q.member) return "Call my list is for BAP members.";
+  const inc = Number(q.included_dials || 0);
+  return (inc > 0 ? "Your plan covers " + inc.toLocaleString("en-US") + " more dials this month, then " + cents(q.price_per_dial) + " a dial" : cents(q.price_per_dial) + " a dial") +
+    ", plus " + cents(q.price_per_min) + " a minute while you're connected. " +
+    (q.enough ? "When you start, up to " + q.minutes + " minutes are held from your $" + Number(q.balance || 0).toFixed(2) + " in credits; you pay only for what you use."
+      : "You have $" + Number(q.balance || 0).toFixed(2) + " in credits; add credits to start.");
+}
 function openListDialer(opts) {
   opts = opts || {};
   stopDialPoll();   // reopening builds a fresh panel; an old timer would keep updating the detached one
@@ -4775,7 +4799,9 @@ function openListDialer(opts) {
       "Numbers on the Do Not Call list, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone, are skipped automatically." }),
       el("label", { style: "display:block;margin:6px 0" }, "Dial using ", modeSel));
     if (last && last.note) body.append(el("p", { class: "sub", text: "Last session: " + last.note + " " + (last.dials || 0) + " calls placed." }));
-    body.append(start);
+    const priceLine = el("p", { class: "sub" });
+    sb.rpc("dial_quote").then(({ data: q }) => { priceLine.textContent = dialPriceText(q); }, () => {});
+    body.append(priceLine, start);
     start.onclick = async () => {
       const mode = modeSel.value;
       start.disabled = true; say("Checking your list…");
@@ -4789,6 +4815,13 @@ function openListDialer(opts) {
       const d = await dialInvoke({ action: "list_start", stages, due_only: dueOnly, mode, ...(ids ? { lead_ids: ids } : {}) });
       start.disabled = false;
       if (d.needs_terms) { say(""); termsView(); return; }
+      if (d.needs_membership) { say(""); gateView("member", d); return; }
+      if (d.needs_credits) { say(""); gateView("credits", d); return; }
+      if (d.needs_outreach) { say(""); body.textContent = ""; body.append(el("p", { class: "sub", text: d.reason || "" }), await outreachTermsForm(() => idleView(null)), backBtn()); return; }
+      if (d.needs_caller_id) {
+        say(""); const st = (await sb.rpc("my_outreach_status")).data || {};
+        body.textContent = ""; body.append(el("p", { class: "sub", text: d.reason || "" }), callerIdBox(st), backBtn()); return;
+      }
       if (d.ok === false) { say(d.reason || "Couldn't start.", true); return; }
       say(d.message || (d.practice ? "Practice mode: nothing was dialed." : mode === "browser" ? "Connecting your computer's audio…" : "Calling your cell now."));
       if (mode === "browser" && !d.practice && d.session_id) await openBrowserLine(d.session_id);
@@ -4806,6 +4839,61 @@ function openListDialer(opts) {
       bapCall = await bapDevice.connect({ params: { s: sessionId } });
       bapCall.on("disconnect", () => { releaseBrowserLine(); refresh(); });
     } catch (e) { say("Couldn't open your computer's audio: " + ((e && e.message) || e), true); await dialInvoke({ action: "list_control", op: "stop" }); }
+  };
+  const backBtn = () => { const b = el("button", { class: "small", type: "button", text: "Back" }); b.onclick = () => { say(""); idleView(null); }; return b; };
+  // the paywall, not a lockout: free accounts see the plans, members out of credits can add them right here
+  const gateView = (kind, d) => {
+    body.textContent = "";
+    if (kind === "member") {
+      body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Call my list is for BAP members." })),
+        el("p", { class: "sub", text: "Members get dials included every month, then pay 5¢ a dial and 5¢ a connected minute from prepaid credits." }));
+      if (NATIVE) { body.append(el("p", { class: "sub", text: "Plans are managed in your BAP account on the web." }), backBtn()); return; }
+      const go = el("button", { class: "primary small", type: "button", text: "See plans" });
+      go.onclick = () => { stopDialPoll(); host.classList.add("hidden"); setView("acct"); };
+      body.append(el("div", { class: "row2", style: "gap:6px" }, go, backBtn()));
+      return;
+    }
+    body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Add credits to start calling." })), el("p", { class: "sub", text: (d && d.reason) || "" }));
+    if (NATIVE) { body.append(el("p", { class: "sub", text: "Credits are managed in your BAP account on the web." }), backBtn()); return; }
+    const row = el("div", { class: "row2", style: "gap:6px;flex-wrap:wrap" });
+    for (const dollars of CREDIT_PACKS) {
+      const c = el("button", { class: "ghost small", type: "button", text: "Add $" + dollars + " credits" });
+      c.onclick = async () => { await sb.rpc("ensure_org"); billingGo("stripe-checkout", { kind: "credits", pack: dollars }, msg); }; row.append(c);
+    }
+    row.append(backBtn()); body.append(row);
+  };
+  // wrap-up: notes and the call-back date survive the once-a-second refresh (the box is kept, not rebuilt, for the same call)
+  let wrapEl = null;
+  const wrapFor = (c) => {
+    if (!wrapEl || wrapEl._q !== c.queue_id) {
+      const t = new Date(); t.setDate(t.getDate() + 1);
+      const note = el("textarea", { rows: "2", maxlength: "2000", placeholder: "Notes from this call (saved to the lead's history)", "aria-label": "Call notes", style: "width:100%;margin:6px 0 4px" });
+      const when = el("input", { type: "date", value: ymd(t), min: ymd(new Date()), "aria-label": "Call back on" });
+      const btns = el("div", { class: "row2", style: "flex-wrap:wrap;gap:6px;margin:6px 0" });
+      wrapEl = el("div", {}, note, el("label", { class: "sub", style: "display:block" }, "Call back on ", when), btns);
+      Object.assign(wrapEl, { _q: c.queue_id, _note: note, _when: when, _btns: btns, _ended: null });
+    }
+    const w = wrapEl;
+    if (w._ended !== !!c.ended) {
+      w._ended = !!c.ended; w._btns.textContent = "";
+      if (c.ended) for (const [v, t] of DIAL_OUTCOMES) {
+        const b = el("button", { class: v === "talked" ? "primary small" : "small", type: "button", text: t });
+        b.onclick = async () => {
+          const all = w._btns.querySelectorAll("button"); all.forEach((x) => { x.disabled = true; });
+          let cb = null;
+          if (v === "callback") {   // 9am on the day picked (or an hour from now, if that has passed)
+            const [y, m, dd] = String(w._when.value || "").split("-").map(Number);
+            const at = y ? new Date(y, m - 1, dd, 9, 0, 0) : new Date(Date.now() + 86400000);
+            cb = new Date(Math.max(at.getTime(), Date.now() + 3600000)).toISOString();
+          }
+          const r = await sb.rpc("dial_wrapup", { p_queue_id: c.queue_id, p_outcome: v, p_note: w._note.value.trim() || null, p_callback_at: cb });
+          if (r.error || (r.data && r.data.ok === false)) { say((r.data && r.data.reason) || (r.error && r.error.message) || "Couldn't save.", true); all.forEach((x) => { x.disabled = false; }); return; }
+          say(""); wrapEl = null; control("resume");
+        };
+        w._btns.append(b);
+      }
+    }
+    return w;
   };
   const termsView = () => {
     body.textContent = "";
@@ -4825,8 +4913,10 @@ function openListDialer(opts) {
     if (op === "stop") releaseBrowserLine();
     refresh();
   };
+  const topBox = el("div"), wrapHost = el("div"), endBox = el("div");
   const runView = (s) => {
-    body.textContent = "";
+    if (topBox.parentNode !== body) { body.textContent = ""; body.append(topBox, wrapHost, endBox); }
+    topBox.textContent = ""; endBox.textContent = "";
     const c = s.current, k = s.counts || {};
     if (s.status === "wrapup" && prevDialStatus !== "wrapup") dialChime();   // a person answered
     prevDialStatus = s.status;
@@ -4834,33 +4924,22 @@ function openListDialer(opts) {
       : s.status === "paused" ? "Paused. The call in progress will finish, then it waits."
       : s.status === "wrapup" ? (c && c.ended ? "Pick an outcome to continue." : "Connected. Talk to them; the outcome buttons appear when they hang up.")
       : c ? "Dialing " + fmtP(c.phone) + "…" : "Dialing the next number…";
-    body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: status })),
+    topBox.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: status })),
       el("p", { class: "sub", style: "margin:0 0 8px", text: (s.dials || 0) + " of " + s.max_dials + " calls · " + (k.voicemail || 0) + " voicemail · " + (k.no_answer || 0) + " no answer · " +
         (k.done || 0) + " reached · " + (k.queued || 0) + " left" }));
-    if (c) body.append(el("div", { class: "note", style: "margin:6px 0" }, el("b", { text: c.name && !/^New contact/.test(c.name) ? c.name : "Owner" }), " ", fmtP(c.phone),
+    if (c) topBox.append(el("div", { class: "note", style: "margin:6px 0" }, el("b", { text: c.name && !/^New contact/.test(c.name) ? c.name : "Owner" }), " ", fmtP(c.phone),
       el("div", { class: "sub", text: c.address || "" })));
-    if (s.status === "wrapup" && c && c.ended) {
-      const row = el("div", { class: "row2", style: "flex-wrap:wrap;gap:6px;margin:6px 0" });
-      for (const [v, t] of DIAL_OUTCOMES) {
-        const b = el("button", { class: v === "talked" ? "primary small" : "small", type: "button", text: t });
-        b.onclick = async () => {
-          row.querySelectorAll("button").forEach((x) => { x.disabled = true; });
-          const r = await sb.rpc("dial_wrapup", { p_queue_id: c.queue_id, p_outcome: v });
-          if (r.error || (r.data && r.data.ok === false)) { say((r.data && r.data.reason) || (r.error && r.error.message) || "Couldn't save.", true); refresh(); return; }
-          control("resume");
-        };
-        row.append(b);
-      }
-      body.append(row);
-    }
+    if (s.status === "wrapup" && c && c.queue_id) { const w = wrapFor(c); if (wrapHost.firstChild !== w) { wrapHost.textContent = ""; wrapHost.append(w); } }
+    else wrapHost.textContent = "";
     const ctl = el("div", { class: "row2", style: "gap:6px;margin-top:6px" });
     if (s.status === "live") { const p = el("button", { class: "small", type: "button", text: "Pause" }); p.onclick = () => control("pause"); ctl.append(p); }
     if (s.status === "paused") { const r = el("button", { class: "small primary", type: "button", text: "Resume" }); r.onclick = () => control("resume"); ctl.append(r); }
     if (s.mode === "browser" && bapCall) { const m = el("button", { class: "small", type: "button", text: bapCall.isMuted() ? "Unmute" : "Mute" }); m.onclick = () => { bapCall.mute(!bapCall.isMuted()); m.textContent = bapCall.isMuted() ? "Unmute" : "Mute"; }; ctl.append(m); }
     const st = el("button", { class: "small", type: "button", text: "Stop" }); st.onclick = () => { if (confirm("Stop dialing and hang up?")) control("stop"); }; ctl.append(st);
-    body.append(ctl);
-    if ((s.recent || []).length) body.append(el("ul", { class: "hist", style: "margin-top:8px" }, ...s.recent.map((x) =>
-      el("li", {}, [x.name && !/^New contact/.test(x.name) ? x.name : fmtP(x.phone), ({ voicemail: "voicemail", no_answer: "no answer", failed: "failed", blocked: "skipped: " + (x.reason || ""), skipped: "skipped",
+    if (s.price_per_min > 0) ctl.append(el("span", { class: "sub", style: "align-self:center", text: (s.minutes_used || 0) + " of " + (s.minutes_reserved || 0) + " held minutes used" }));
+    endBox.append(ctl);
+    if ((s.recent || []).length) endBox.append(el("ul", { class: "hist", style: "margin-top:8px" }, ...s.recent.map((x) =>
+      el("li", {}, [x.name && !/^New contact/.test(x.name) ? x.name : fmtP(x.phone), ({ voicemail: "voicemail", no_answer: "no answer", wrong: "wrong number", failed: "failed", blocked: "skipped: " + (x.reason || ""), skipped: "skipped",
         done: ({ talked: "talked", callback: "call back", not_interested: "not interested", wrong_number: "wrong number", dnc: "do not call" })[x.outcome] || "done" })[x.status] || x.status].join(" · ")))));
   };
   async function refresh() {
@@ -4878,8 +4957,8 @@ function openListDialer(opts) {
 }
 (function wireListDialer() {
   const b = $("pDialBtn"); if (!b) return;
-  b.onclick = openListDialer;
-  isBapOwner().then((yes) => { if (yes) b.classList.remove("hidden"); });
+  b.onclick = () => openListDialer();
+  b.classList.remove("hidden");
 })();
 
 /* ---------- Today: what to do right now ----------
@@ -4931,7 +5010,7 @@ async function loadToday() {
     const ids = due.filter((r) => (r.phones || 0) > 0).map((r) => r.lead_id);
     const head = el("div", { class: "tHead" }, el("h3", { text: "Follow up today (" + due.length + ")" }));
     const acts = el("span", { class: "row2" });
-    if (ids.length) { const call = el("button", { class: "small primary hidden", type: "button", text: "Call these" }); call.onclick = () => { setView("pipe"); openListDialer({ leadIds: ids }); }; acts.append(call); isBapOwner().then((yes) => { if (yes) call.classList.remove("hidden"); }); }
+    if (ids.length) { const call = el("button", { class: "small primary hidden", type: "button", text: "Call these" }); call.onclick = () => { setView("pipe"); openListDialer({ leadIds: ids }); }; acts.append(call); call.classList.remove("hidden"); }
     const all = el("button", { class: "link", type: "button", text: "See all in Pipeline" }); all.onclick = () => { pStage = due.some(isOverdue) ? "overdue" : "active"; setView("pipe"); };
     acts.append(all); head.append(acts);
     const card = el("div", { class: "tCard" }, head);
