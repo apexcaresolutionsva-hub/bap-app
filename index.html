@@ -5351,8 +5351,16 @@ async function aiCallingPanel() {
       off.onclick = async () => { if (!confirm("Turn off AI calls for your company?")) return; await sb.rpc("ai_calling_off"); aiCallingPanel(); };
       host.append(el("div", { class: "row2", style: "gap:10px" }, edit, off));
     }
-  } else if (st.can_manage) host.append(aiCallingForm(st, () => aiCallingPanel()));
-  else host.append(el("p", { class: "sub", text: "Ask your company's owner or an admin to turn on AI calls." }));
+  } else {
+    // migration 134: the per-number opt-in box is the only gate, so calls work without turning anything on here
+    host.append(el("p", { class: "sub" }, el("b", { text: "Ready" }), " · Open a lead, mark a number opted in to AI calls, then tap Call with AI. " +
+      "Without settings, the AI calls for " + (s.business_name || "your company name") + " as Alex."));
+    if (st.can_manage) {
+      const opt = el("button", { class: "small", type: "button", text: "Optional settings" });
+      opt.onclick = () => { opt.remove(); host.append(aiCallingForm(st, () => aiCallingPanel())); };
+      host.append(opt);
+    }
+  }
   host.append(await sellerFormBox(st.can_manage));
 }
 function aiCallingForm(st, onDone) {
@@ -5365,7 +5373,7 @@ function aiCallingForm(st, onDone) {
   const lang = el("select", {}, el("option", { value: "en", text: "English" }), el("option", { value: "es", text: "Spanish" })); lang.value = s.language || "en";
   const qs = el("textarea", { maxlength: "1000", placeholder: "Optional extra questions, e.g. \"Is there a pool?\"" }); qs.value = s.extra_questions || "";
   const agree = el("input", { type: "checkbox" });
-  const save = el("button", { class: "primary small", type: "button", text: st.on ? "Save settings" : "Turn on AI calls" });
+  const save = el("button", { class: "primary small", type: "button", text: "Save settings" });
   const msg = el("span", { class: "sub", role: "status" });
   save.onclick = async () => {
     if (!biz.value.trim()) { msg.textContent = "Enter your business name."; return; }
