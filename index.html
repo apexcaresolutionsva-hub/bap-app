@@ -4634,6 +4634,7 @@ async function renderPipePanel(propertyId, pp) {
     " hidden: the lookup returned someone with a different name at a different address, so it isn't this owner." }));
   if (phones.some((ph) => ph.litigator))
     pp.append(el("p", { class: "msg err", text: "Warning: a person on this lead is flagged as a TCPA litigator (sues over calls and texts). Don't call or text them; use mail." }));
+  pp.append(await leadConsentBox(L.id, () => renderPipePanel(propertyId, pp)));
   const aiSt = phones.length ? await aiLeadStatus(L.id) : null;
   for (const ph of phones) {
     const flags = [ph.wrong_number ? "Wrong number" : null, ph.on_dnc ? "Do Not Call list" : null, ph.litigator ? "Litigator" : null, ph.deceased ? "Deceased" : null,
@@ -5418,6 +5419,70 @@ function consentForm(ph, refresh) {
     refresh();
   };
   return f;
+}
+
+/* ---------- consent per lead (migration 139, Dec 9 2026): "All I need to do is check off that I got consent." ----------
+   One box each for calls, texts, AI voice calls and mail, with how they got it. A tick covers every phone on the lead (and numbers
+   found later); the caller, texter and AI caller read it. Do Not Call, litigator, deceased, opt-out and wrong-number checks still apply.
+   Unticking keeps the history. Agents (the Claude connector) can't tick or untick. */
+const LEAD_CONSENT_KINDS = [["call", "Calls"], ["text", "Texts"], ["ai_voice", "AI voice calls"], ["mail", "Mail"]];
+async function leadConsentBox(leadId, refresh) {
+  const box = el("div", { class: "panel", style: "margin:10px 0;padding:10px" });
+  if (PRACTICE || DEMO) return box;
+  const r = await sb.rpc("lead_consent_status", { p_lead: leadId });
+  if (r.error || !r.data) return box;   // before migration 139, or a lead this member can't see: show nothing
+  const cur = r.data.current || {}, hist = Array.isArray(r.data.history) ? r.data.history : [];
+  const msg = el("span", { class: "sub", role: "status" });
+  box.append(el("h3", { text: "Consent", style: "margin:0 0 4px" }),
+    el("p", { class: "sub", style: "margin:0 0 6px", text: "Tick what this owner said yes to, and how you got it (in person, on the phone, through family, in writing)." }));
+  for (const [kind, label] of LEAD_CONSENT_KINDS) {
+    const c = cur[kind];
+    const cb = el("input", { type: "checkbox", "data-consent": kind, "aria-label": "Consent to " + label });
+    cb.checked = !!c;
+    const line = el("div", { style: "margin:4px 0" },
+      el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, cb,
+        el("span", {}, el("b", { text: label }), c ? el("span", { class: "sub", text: " · " + c.how + " · " + (c.by ? c.by + ", " : "") + when(c.at) }) : "")));
+    cb.onchange = async () => {
+      if (cb.checked) {
+        cb.disabled = true;
+        const how = el("input", { type: "text", maxlength: "500", placeholder: "How you got consent, e.g. \"Met the owner at the house 12/9, said call me\"",
+          "aria-label": "How you got consent to " + label });
+        const save = el("button", { class: "primary small", type: "button", text: "Save" });
+        const cancel = el("button", { class: "link", type: "button", text: "Cancel" });
+        const f = el("div", { class: "row2", style: "margin:4px 0 0 26px;flex-wrap:wrap;gap:6px" }, how, save, cancel);
+        cancel.onclick = () => { f.remove(); cb.checked = false; cb.disabled = false; };
+        save.onclick = async () => {
+          if (!how.value.trim()) { msg.className = "msg err"; msg.textContent = "Write how you got consent first."; return; }
+          save.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
+          const x = await sb.rpc("lead_consent_set", { p_lead: leadId, p_kind: kind, p_how: how.value.trim() });
+          save.disabled = false;
+          if (x.error) { msg.className = "msg err"; msg.textContent = rpcErr(x); return; }
+          refresh();
+        };
+        line.append(f);
+        how.focus && how.focus();
+        return;
+      }
+      if (!confirm("Untick consent to " + label.toLowerCase() + "? BAP stops treating this owner as having said yes. The history is kept.")) { cb.checked = true; return; }
+      cb.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
+      const x = await sb.rpc("lead_consent_revoke", { p_lead: leadId, p_kind: kind, p_note: null });
+      if (x.error) { cb.disabled = false; cb.checked = true; msg.className = "msg err"; msg.textContent = rpcErr(x); return; }
+      refresh();
+    };
+    box.append(line);
+  }
+  box.append(msg);
+  if (hist.length) {
+    const ul = el("ul", { class: "hist" });
+    for (const h of hist) {
+      const label = (LEAD_CONSENT_KINDS.find((k) => k[0] === h.kind) || [h.kind, h.kind])[1];
+      ul.append(el("li", {}, el("time", { text: when(h.at) }), label + ": " + h.how + (h.by ? " (" + h.by + ")" : "") +
+        (h.removed_at ? " · unticked " + when(h.removed_at) + (h.removed_note ? ": " + h.removed_note : "") : "")));
+    }
+    box.append(el("details", {}, el("summary", { text: "Consent history (" + hist.length + ")" }), ul));
+  }
+  box.append(el("p", { class: "note", text: "Do Not Call, litigator and opt-out checks still apply. Texting a number on the Do Not Call list still needs written permission." }));
+  return box;
 }
 
 /* ---------- AI seller calls (needs migration 091): the member marks a number opted in, then an AI assistant can call it ----------
