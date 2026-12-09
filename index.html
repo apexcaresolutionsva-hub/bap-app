@@ -455,6 +455,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <form id="authForm">
     <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div>
     <div class="field"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" minlength="8" required></div>
+    <div class="field hidden" id="heardRow"><label for="heard">How did you hear about BAP? <span style="font-weight:400;color:var(--muted)">(optional)</span></label><select id="heard"><option value="">Choose one</option><option value="tiktok">TikTok</option><option value="instagram">Instagram</option><option value="youtube">YouTube</option><option value="facebook">Facebook or a Facebook group</option><option value="google">Google or another search</option><option value="ai assistant">ChatGPT, Claude or another AI</option><option value="friend">A friend or a BAP ambassador</option><option value="event">A real estate event or meetup</option><option value="craigslist">Craigslist</option><option value="other">Somewhere else</option></select></div>
     <button class="primary" id="authBtn" type="submit">Sign in</button>
   </form>
   <p class="msg" id="authMsg" role="status"></p>
@@ -1271,7 +1272,9 @@ let shownFor = null;
   try {
     const q = new URLSearchParams(location.search), a = {};
     for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content"]) if (q.get(k)) a[k] = q.get(k).slice(0, 80);
-    const ref = document.referrer && !/(^https?:\/\/)?app\.buybap\.com/.test(document.referrer) ? document.referrer.slice(0, 120) : "";
+    let ref = document.referrer && !/(^https?:\/\/)?app\.buybap\.com/.test(document.referrer) ? document.referrer.slice(0, 120) : "";
+    const bref = (q.get("bref") || "").toLowerCase().replace(/[^a-z0-9.-]/g, "").slice(0, 60);   // buybap.com passes on the outside site that sent the visitor there
+    if (bref && (!ref || /(^https?:\/\/)?([a-z0-9-]+\.)?buybap\.com/.test(ref))) ref = "https://" + bref + "/";
     const authLink = /access_token|refresh_token|type=(signup|recovery|magiclink|invite)/.test(location.hash) || /mail\.google|com\.google\.android\.gm|outlook|mail\.yahoo/.test(ref);
     if ((Object.keys(a).length || ref) && !authLink && !localStorage.getItem("bapAttr")) {   // the sign-in email link is not where they came from
       a.ref = ref; a.at = new Date().toISOString(); a.landing = (location.pathname + location.hash).slice(0, 80);
@@ -1427,6 +1430,7 @@ $("authSwap").onclick = () => {
   $("authBtn").textContent = signUp ? "Create account" : "Sign in";
   $("authSwap").textContent = signUp ? "I already have an account" : "Create an account instead"; $("authForgot").classList.toggle("hidden", signUp);
   $("password").autocomplete = signUp ? "new-password" : "current-password";
+  $("heardRow").classList.toggle("hidden", !signUp);
   $("authMsg").textContent = ""; showResend(false);
 };
 function showResend(on) { $("authResendRow").classList.toggle("hidden", !on); }
@@ -1442,13 +1446,22 @@ function showLinkErr() {
   try { history.replaceState(history.state, "", location.pathname); } catch (e) { /* ignore */ }
 }
 async function resendConfirm(email) { return sb.auth.resend({ type: "signup", email, options: { emailRedirectTo: location.origin + location.pathname } }); }
+// the sign-up's source (first-touch tags and referrer) plus their answer to "How did you hear about BAP?", saved on the
+// new account so it reaches the company record even when the confirmation link is opened on another device
+function signupAttr() {
+  let x = null; try { x = JSON.parse(localStorage.getItem("bapAttr") || "null"); } catch (e) { /* private mode */ }
+  const heard = ($("heard") && $("heard").value || "").slice(0, 40);
+  if (heard) { x = x || { at: new Date().toISOString(), landing: (location.pathname + location.hash).slice(0, 80) }; x.heard = heard; }
+  try { if (x) localStorage.setItem("bapAttr", JSON.stringify(x)); localStorage.removeItem("bapAttrSent"); } catch (e) { /* private mode */ }
+  return x ? { bap_attr: x } : {};
+}
 const notConfirmed = (err) => !!err && (err.code === "email_not_confirmed" || /not confirmed/i.test(err.message || ""));
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
   const email = $("email").value.trim(), password = $("password").value;
   $("authMsg").className = "msg"; $("authMsg").textContent = signUp ? "Creating account…" : "Signing in…";
   const res = signUp
-    ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: (() => { try { const x = JSON.parse(localStorage.getItem("bapAttr") || "null"); return x ? { bap_attr: x } : {}; } catch (e) { return {}; } })() } })
+    ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: signupAttr() } })
     : await sb.auth.signInWithPassword({ email, password });
   if (notConfirmed(res.error)) {
     // Right password, unconfirmed email: send a fresh link now so an expired or lost one never locks anyone out
