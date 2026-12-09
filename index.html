@@ -6760,7 +6760,7 @@ function blitzEmailBody(mo, b, where) {
     [name, b.business_name, addr].filter(Boolean).join("\n") + "\n\nIf you'd rather not hear from me, reply \"remove\" and I won't email you again.";
 }
 // What each service costs this account (Dec 9 2026: the owner's screen said "$0.00 each" because BAP doesn't bill itself).
-// The owner's own account sees what BAP pays its vendors; a comped account sees that BAP covers it; everyone else sees
+// The owner's own account sees what it really pays (BAP's vendor cost, labeled "You pay"); members never get vendor costs; a comped account sees that BAP covers it; everyone else sees
 // their price and how many their plan still includes this month. Falls back to my_services before migration 140.
 async function blitzCosts() {
   const r = await sb.rpc("my_service_costs");
@@ -6781,14 +6781,14 @@ async function blitzCosts() {
 function blitzPriceWords(mode, each, perMinute, included) {
   if (each == null) return "";
   const unit = perMinute ? " a minute" : " each";
-  if (mode === "owner") return "BAP pays " + usd(each) + unit + " (not charged to you)";
+  if (mode === "owner") return "You pay " + usd(each) + unit + " (BAP's vendor cost)";
   if (mode === "comped" || !(Number(each) > 0)) return "Covered by BAP";
   return (included ? included + " included in your plan, then " : "") + usd(each) + unit;
 }
 function blitzTotalWords(mode, total, n, extras) {
   const what = "for " + n + " lead" + (n === 1 ? "" : "s");
   const more = extras.length ? ", plus " + extras.join(" and ") : "";
-  if (mode === "owner") return "BAP's cost " + what + ": about " + usd(total) + more + ". Nothing comes out of your credits.";
+  if (mode === "owner") return "You pay about " + usd(total) + " " + what + more + ", at BAP's vendor cost. Nothing comes out of your credits.";
   if (mode === "comped") return "Covered by BAP " + what + ". Nothing comes out of your credits.";
   return "Total " + what + ": about " + usd(total) + " from your credits" + more + ".";
 }
@@ -6856,7 +6856,7 @@ async function openBlitz(host, rows, opts) {
   const msg = el("p", { class: "sub", role: "status" }), setup = el("div"), after = el("div");
   const skippedBox = el("div", { class: "sub" });
   status.textContent = (many ? "Pick what to do for all " + n + " leads, or All." : "Pick what to do, or All.") +
-    (mode === "owner" ? " Prices show what BAP pays its vendors; nothing is charged to you." : " Prices show before anything runs.");
+    (mode === "owner" ? " Prices show what you pay: BAP's cost from its vendors." : " Prices show before anything runs.");
   host.append(el("label", { class: "check", style: "display:block;margin:8px 0" }, allBox, " ", el("b", { text: "All" })), list, side, total, skippedBox,
     el("div", { class: "row2" }, run), msg, setup, after);
   let plan = blitzPlan(facts, picks, prices, size.value, incl);
@@ -6884,7 +6884,7 @@ async function openBlitz(host, rows, opts) {
   run.onclick = () => {
     if (run.disabled) return;
     const doing = plan.rows.filter((p) => p.go.length);
-    const spend = mode === "owner" ? "About " + usd(plan.total) + " of BAP's vendor costs; nothing comes out of your credits" :
+    const spend = mode === "owner" ? "You pay about " + usd(plan.total) + " at BAP's vendor cost; nothing comes out of your credits" :
       mode === "comped" ? "Covered by BAP; nothing comes out of your credits" : "About " + usd(plan.total) + " from your credits";
     const ai = doing.find((p) => p.key === "ai_call"), tm = doing.find((p) => p.key === "call_team");
     const ask = "Run these for " + n + " lead" + (many ? "s" : "") + "?\n\n" + doing.map((p) => "• " + p.label + ": " + p.go.length +

@@ -70,13 +70,13 @@ test("what the plan still includes this month costs nothing; the rest is priced"
 test("prices read as what this account really pays: BAP's vendor cost for the owner, covered for comped, plan then price for members", () => {
   const w = new Function(slice("const usd = ", ";\n") + "\n" + slice("function blitzPriceWords(", "\n}\n") + "\n" + slice("function blitzTotalWords(", "\n}\n") +
     "\nreturn { blitzPriceWords, blitzTotalWords };")();
-  assert.equal(w.blitzPriceWords("owner", 0.987, false, 0), "BAP pays $0.99 each (not charged to you)");
-  assert.equal(w.blitzPriceWords("owner", 0.15, true, 0), "BAP pays $0.15 a minute (not charged to you)");
+  assert.equal(w.blitzPriceWords("owner", 0.987, false, 0), "You pay $0.99 each (BAP's vendor cost)");
+  assert.equal(w.blitzPriceWords("owner", 0.15, true, 0), "You pay $0.15 a minute (BAP's vendor cost)");
   assert.equal(w.blitzPriceWords("comped", 0, false, 0), "Covered by BAP");
   assert.equal(w.blitzPriceWords("member", 1.75, false, 0), "$1.75 each");
   assert.equal(w.blitzPriceWords("member", 0.15, false, 12), "12 included in your plan, then $0.15 each");
   assert.equal(w.blitzPriceWords("member", null, false, 0), "");
-  assert.equal(w.blitzTotalWords("owner", 24.5, 28, []), "BAP's cost for 28 leads: about $24.50. Nothing comes out of your credits.");
+  assert.equal(w.blitzTotalWords("owner", 24.5, 28, []), "You pay about $24.50 for 28 leads, at BAP's vendor cost. Nothing comes out of your credits.");
   assert.equal(w.blitzTotalWords("member", 3, 2, ["AI call minutes at $0.30 a minute"]), "Total for 2 leads: about $3.00 from your credits, plus AI call minutes at $0.30 a minute.");
   assert.doesNotMatch(w.blitzTotalWords("owner", 0, 1, []), /\$0\.00 each/);
 });
@@ -313,10 +313,18 @@ test("on the owner's own account each line shows what BAP pays its vendors, neve
   await m.openBlitz(host, [{ lead_id: "L1", property_id: "P1" }, { lead_id: "L2", property_id: "P2" }]);
   const cb = all(host).find((n) => n.tag === "label" && n.children.some((c) => c.tag === "b" && c.textContent === "Letter")).children[0];
   cb.checked = true; cb.onchange();
-  assert.match(txt(host), /BAP pays \$0\.83 each \(not charged to you\) · 2 of 2 = \$1\.65/);
-  assert.match(txt(host), /BAP's cost for 2 leads: about \$1\.65\. Nothing comes out of your credits\./);
-  assert.match(txt(host), /BAP pays \$0\.15 a minute/);
+  assert.match(txt(host), /You pay \$0\.83 each \(BAP's vendor cost\) · 2 of 2 = \$1\.65/);
+  assert.match(txt(host), /You pay about \$1\.65 for 2 leads, at BAP's vendor cost\. Nothing comes out of your credits\./);
+  assert.match(txt(host), /You pay \$0\.15 a minute/);
   assert.doesNotMatch(txt(host), /\$0\.00 each/);
+  assert.doesNotMatch(txt(host), /not charged/);
+});
+
+test("a member's screen shows only the member's own price, never BAP's vendor cost", async () => {
+  const m = menu({ confirmAnswer: false, mode: "member" });
+  const host = new FakeNode("div");
+  await m.openBlitz(host, [{ lead_id: "L1", property_id: "P1" }]);
+  assert.doesNotMatch(txt(host), /vendor|You pay \$/);
 });
 
 test("Record permission and calling team setup open from the menu; a set-up team shows where leads go", async () => {
