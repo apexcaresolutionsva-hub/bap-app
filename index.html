@@ -715,6 +715,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <div class="panel hidden" id="acctCounties" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctOutreach" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctAiCalling" style="margin-bottom:12px"></div>
+  <div class="panel hidden" id="acctCallTeam" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctMailing" style="margin-bottom:12px"></div>
   <div class="panel hidden" id="acctClaude" style="margin-bottom:12px"></div>
   <div class="panel" id="billPanel" style="margin-bottom:12px"></div>
@@ -770,7 +771,8 @@ const PRACTICE_READS = new Set(["my_goal", "lead_map", "lead_search", "lead_face
   "lead_filters_supported", "lead_at_address", "nearest_address", "my_county_preview", "my_mail_proposals",
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
-  "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread", "land_buyer_counties"]);
+  "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread", "land_buyer_counties",
+  "my_service_costs", "consent_phones"]);
 function practiceToast(text) {
   let t = document.getElementById("practiceToast");
   if (!t) { t = document.createElement("div"); t.id = "practiceToast"; t.setAttribute("role", "status");
@@ -3647,6 +3649,7 @@ async function renderAccount() {
   countiesPanel(user.id);
   outreachPanel();
   aiCallingPanel();
+  callTeamPanel();
   mailingPanel(user.id);
   claudePanel();
   ambassadorPanels(box);
@@ -4445,7 +4448,15 @@ function updateBulk(keepWork) {
     const rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, property_id: r.property_id, label: r.address_line }));
     openBlitz($("pWork"), rows, { hideOnClose: true });
   };
-  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, sel, move, call, clear, msg));
+  // Record permission: the owners who said yes to texts or AI calls, many at once
+  const perm = el("button", { class: "small", type: "button", text: "Record permission", "data-bulk-perm": "1" });
+  perm.onclick = () => {
+    const rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, property_id: r.property_id, label: r.address_line }));
+    const host = $("pWork"); host.textContent = ""; host.classList.remove("hidden");
+    openConsentBulk(host, rows, { onClose: () => host.classList.add("hidden"), onDone: () => openBlitz(host, rows, { hideOnClose: true }) });
+    if (host.scrollIntoView) host.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, perm, sel, move, call, clear, msg));
 }
 async function loadPipeline() {
   stageButtons();
@@ -5513,6 +5524,232 @@ function aiOptInForm(ph, refresh) {
   };
   return f;
 }
+/* ---------- Record permission for many owners at once (Dec 9 2026: "somewhere in the pipeline, should have the capability to say I got their consent")
+   Every phone on the picked leads is listed unticked. The member ticks only the numbers whose owner said yes, picks how they
+   said yes, and confirms; BAP then saves one permission record per number (who recorded it, how, when, the details). Texting
+   needs any recorded permission; AI calls need it in writing. A STOP, or Remove permission here, locks the number again. */
+async function openConsentBulk(host, rows, opts) {
+  opts = opts || {};
+  host.textContent = ""; host.classList.remove("hidden");
+  const box = el("div", { class: "panel", style: "padding:12px;margin:8px 0", "data-consent-bulk": "1" });
+  host.append(box);
+  const close = el("button", { class: "link", type: "button", text: "Close" });
+  close.onclick = () => { box.remove(); if (opts.onClose) opts.onClose(); };
+  const status = el("p", { class: "sub", role: "status", text: "Loading the phone numbers…" });
+  box.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" },
+    el("h3", { style: "margin:0", text: "Record permission" + (rows.length > 1 ? " for " + rows.length + " leads" : "") }), close), status);
+  const r = await sb.rpc("consent_phones", { p_leads: rows.map((x) => x.lead_id) });
+  if (r.error || !Array.isArray(r.data)) { status.textContent = "Couldn't load the numbers just now: " + (rpcErr(r) || "try again."); return; }
+  const leads = r.data, all = leads.flatMap((L) => L.phones.map((ph) => ({ L, ph })));
+  if (!all.length) { status.textContent = "None of these leads has a phone number yet. Skip trace them first, or add the number the owner gave you on the lead."; return; }
+  const canAi = leads.some((L) => L.can_ai);
+  status.textContent = "Tick only the numbers whose owner gave you permission. Numbers BAP found with a skip trace stay locked until you do this.";
+  // what: add or remove; for texting and/or AI calls; how they said yes; when; details and proof
+  const mode = el("select", { "aria-label": "Add or remove permission" }, el("option", { value: "add", text: "Record that they said yes" }), el("option", { value: "remove", text: "Remove permission (they said stop)" }));
+  const wText = el("input", { type: "checkbox", "data-kind": "sms" }); wText.checked = true;
+  const wAi = el("input", { type: "checkbox", "data-kind": "ai_call" }); wAi.disabled = !canAi;
+  const how = el("select", { "aria-label": "How they gave permission to text" }, el("option", { value: "", text: "How did they say yes to texts?" }),
+    ...Object.entries(CONSENT_METHODS).map(([v, t]) => el("option", { value: v, text: t })));
+  const src = el("select", { "aria-label": "Where the written permission for AI calls came from" }, el("option", { value: "", text: "Where is their written OK for AI calls?" }),
+    ...Object.entries(AI_SOURCES).map(([v, t]) => el("option", { value: v, text: t })));
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const date = el("input", { type: "date", value: today, max: today, "aria-label": "Date they gave permission" });
+  const details = el("input", { type: "text", maxlength: "250", placeholder: "Details, e.g. \"Called back from the Nov mailer and said text me\"" });
+  const file = el("input", { type: "file", accept: "image/*,application/pdf" });
+  const howRow = el("label", {}, "How they said yes to texts", how), srcRow = el("label", {}, "Where their written OK for AI calls is", src);
+  const fileRow = el("label", {}, "Proof for the AI-call OK (optional: a photo or PDF of the signed card, form or text)", file);
+  const attest = el("input", { type: "checkbox" });
+  const attestText = el("span");
+  box.append(el("label", {}, "What you're recording", mode),
+    el("div", { class: "row2", style: "gap:16px;flex-wrap:wrap;margin:6px 0" },
+      el("label", { class: "check" }, wText, " Texts from your BAP number"),
+      el("label", { class: "check", style: canAi ? "" : "opacity:.6" }, wAi, " AI calls" + (canAi ? " (needs it in writing)" : " (only an owner, admin or acquisitions member can record this)"))),
+    howRow, srcRow, fileRow, el("label", {}, "Date they gave it", date), el("label", {}, "Details (who, how, what they said)", details));
+  // the numbers, grouped by lead
+  const list = el("div", { style: "margin-top:10px;max-height:420px;overflow:auto" });
+  const ticks = new Map();
+  const count = el("b");
+  for (const L of leads) {
+    const head = el("div", { style: "margin:10px 0 2px;font-weight:600", text: (L.address || "Lead") + (L.owner ? " · " + L.owner : "") });
+    const tickAll = el("button", { class: "link", type: "button", text: "Tick this owner's numbers" });
+    list.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:baseline" }, head, L.phones.length > 1 ? tickAll : el("span")));
+    if (!L.phones.length) list.append(el("div", { class: "sub", text: "No phone numbers yet." }));
+    const mine = [];
+    for (const ph of L.phones) {
+      const cb = el("input", { type: "checkbox", "data-point": ph.id });
+      const why = el("span", { class: "sub" });
+      const badges = [ph.sms ? el("span", { class: "badge signed", text: "OK to text" }) : null, ph.ai ? el("span", { class: "badge signed", text: "OK to AI call" }) : null,
+        ph.on_dnc ? el("span", { class: "badge", text: "Do Not Call list" }) : null].filter(Boolean);
+      const d = String(ph.value).replace(/\D/g, "").slice(-10), num = d.length === 10 ? "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : ph.value;
+      list.append(el("label", { class: "check", style: "display:block;margin:3px 0 3px 8px" }, cb, " ", el("b", { text: num }), " ",
+        el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type].filter(Boolean).join(", ") }), " ", ...badges, " ", why));
+      ticks.set(ph.id, { cb, why, ph, L }); mine.push(ph.id);
+      cb.onchange = () => refresh();
+    }
+    tickAll.onclick = () => { for (const id of mine) { const t = ticks.get(id); if (!t.cb.disabled) t.cb.checked = true; } refresh(); };
+  }
+  const save = el("button", { class: "primary", type: "button", text: "Save" });
+  const msg = el("p", { class: "sub", role: "status" });
+  box.append(list, el("p", { style: "margin:10px 0 4px" }, count),
+    el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest, attestText),
+    el("p", { class: "note", text: "A skip-traced number, a cold list or a lead you bought isn't permission. Texts need the owner's OK; AI calls need it in writing (a signed reply card, a form, or a text saying yes to calls). Keep proof for five years." }),
+    el("div", { class: "row2", style: "margin-top:8px" }, save), msg);
+  const kinds = () => [wText.checked ? "sms" : null, wAi.checked && canAi ? "ai_call" : null].filter(Boolean);
+  function refresh() {
+    const add = mode.value === "add", k = kinds();
+    howRow.style.display = add && k.includes("sms") ? "" : "none";
+    srcRow.style.display = fileRow.style.display = add && k.includes("ai_call") ? "" : "none";
+    for (const t of ticks.values()) {
+      // a number that can't take permission, or (removing) has none of what's picked, can't be ticked
+      const blocked = add ? t.ph.blocked : null;
+      const has = k.some((x) => (x === "sms" ? t.ph.sms : t.ph.ai));
+      const noRole = k.length && k.every((x) => (x === "sms" ? !t.L.can_text : !t.L.can_ai));
+      const off = !k.length || !!blocked || (!add && !has) || noRole;
+      t.cb.disabled = off; if (off) t.cb.checked = false;
+      t.why.textContent = blocked ? "Can't take permission: " + blocked : !add && !has && k.length ? "No permission on file" : "";
+    }
+    const picked = [...ticks.values()].filter((t) => t.cb.checked), leadsN = new Set(picked.map((t) => t.L.lead_id)).size;
+    const what = k.map((x) => (x === "sms" ? "texts" : "AI calls")).join(" and ") || "nothing yet";
+    count.textContent = picked.length ? picked.length + " number" + (picked.length === 1 ? "" : "s") + " on " + leadsN + " lead" + (leadsN === 1 ? "" : "s") + " ticked" : "No numbers ticked yet.";
+    attestText.textContent = add ? "I confirm the owner of each number I ticked gave me permission for " + what + " about their property" +
+        (k.includes("ai_call") ? ", in writing for AI calls (prior express written consent, including calls that use an AI voice)" : "") +
+        ". I'm responsible for having it, I'll keep proof, and I'll stop if they say stop."
+      : "I confirm the owner of each number I ticked asked to stop " + what + ".";
+    save.textContent = add ? "Save permission for " + picked.length + " number" + (picked.length === 1 ? "" : "s") : "Remove permission from " + picked.length + " number" + (picked.length === 1 ? "" : "s");
+    save.className = add ? "primary" : "";
+    save.disabled = !picked.length;
+  }
+  mode.onchange = wText.onchange = wAi.onchange = () => refresh();
+  refresh();
+  save.onclick = async () => {
+    const add = mode.value === "add", k = kinds(), picked = [...ticks.values()].filter((t) => t.cb.checked);
+    if (!picked.length) { msg.textContent = "Tick at least one number."; return; }
+    if (!k.length) { msg.textContent = "Pick texts, AI calls, or both."; return; }
+    if (add && k.includes("sms") && !how.value) { msg.textContent = "Pick how they said yes to texts."; return; }
+    if (add && k.includes("ai_call") && !src.value) { msg.textContent = "Pick where their written OK for AI calls is."; return; }
+    const hasFile = file.files && file.files[0];
+    if (add && ((k.includes("sms") && how.value === "other") || (k.includes("ai_call") && ["other", "written", "call_in"].includes(src.value) && !hasFile)) && !details.value.trim()) {
+      msg.textContent = "Add details about how they gave permission" + (k.includes("ai_call") ? ", or upload proof" : "") + "."; return; }
+    if (add && !date.value) { msg.textContent = "Enter the date they gave permission."; return; }
+    if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
+    const leadsN = new Set(picked.map((t) => t.L.lead_id)).size, what = k.map((x) => (x === "sms" ? "texts" : "AI calls")).join(" and ");
+    const nums = picked.length + " number" + (picked.length === 1 ? "" : "s") + " on " + leadsN + " lead" + (leadsN === 1 ? "" : "s");
+    if (!confirm(add ? "Record permission for " + what + " on " + nums + "?\n\nOnly do this if each of these owners really said yes. BAP saves who recorded it, how, when and your details on every number."
+                     : "Remove permission for " + what + " on " + nums + "? They lock again right away.")) return;
+    save.disabled = true;
+    const note = (add ? "Given " + date.value : "Removed") + (details.value.trim() ? ". " + details.value.trim() : "");
+    let path = null;
+    if (add && k.includes("ai_call") && hasFile) {
+      const fl = file.files[0];
+      if (fl.size > 10 * 1024 * 1024) { save.disabled = false; msg.textContent = "That file is over 10 MB."; return; }
+      if (!aiOrgId) { const s = await sb.rpc("my_ai_calling"); aiOrgId = s.data && s.data.org_id; }
+      if (!aiOrgId) { save.disabled = false; msg.textContent = "Couldn't find your company. Reload and try again."; return; }
+      msg.textContent = "Uploading the proof…";
+      path = aiOrgId + "/" + crypto.randomUUID() + "-" + fl.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-60);
+      const up = await sb.storage.from("consent-proof").upload(path, fl, { upsert: false });
+      if (up.error) { save.disabled = false; msg.textContent = "Upload failed: " + up.error.message; return; }
+    }
+    let ok = 0, bad = 0, skipped = 0, why = "";
+    for (let i = 0; i < picked.length; i++) {
+      const t = picked[i];
+      msg.textContent = (add ? "Saving " : "Removing ") + (i + 1) + " of " + picked.length + "…";
+      for (const kind of k) {
+        if (!add && !(kind === "sms" ? t.ph.sms : t.ph.ai)) continue;
+        if (kind === "sms" ? !t.L.can_text : !t.L.can_ai) { skipped++; continue; }
+        const x = kind === "sms"
+          ? (add ? await sb.rpc("text_consent_grant", { p_point: t.ph.id, p_method: how.value, p_evidence: note.slice(0, 300), p_attest: true })
+                 : await sb.rpc("text_consent_revoke", { p_point: t.ph.id, p_note: note.slice(0, 300) }))
+          : (add ? await sb.rpc("ai_call_consent_grant", { p_point: t.ph.id, p_source: src.value, p_note: note.slice(0, 400), p_proof_path: path, p_attest: true })
+                 : await sb.rpc("ai_call_consent_revoke", { p_point: t.ph.id, p_note: note.slice(0, 400) }));
+        if (x.error) { bad++; why = why || rpcErr(x); } else ok++;
+      }
+    }
+    msg.textContent = (add ? "Saved " : "Removed ") + ok + " permission record" + (ok === 1 ? "" : "s") + (bad ? "; " + bad + " didn't save (" + why + ")" : "") +
+      (skipped ? "; " + skipped + " skipped (your role can't record that kind)" : "") + "." + (add && ok ? " Those numbers can now get " + what + "." : "");
+    save.disabled = false;
+    if (ok && opts.onDone) setTimeout(() => opts.onDone(), 1200);
+    else if (ok) openConsentBulk(host, rows, opts);
+  };
+}
+/* ---------- Calling team (Dec 9 2026): where "Send to my calling team" sends leads. The member's own team, by email
+   (with a spreadsheet attached) and/or their CRM's webhook (Zapier, GoHighLevel, HubSpot and most CRMs give one). ---------- */
+function callTeamForm(team, onSaved) {
+  team = team || {};
+  const name = el("input", { type: "text", maxlength: "80", value: team.team_name || "", placeholder: "e.g. Dallas callers" });
+  const email = el("input", { type: "email", maxlength: "200", value: team.email || "", placeholder: "team@example.com" });
+  const hook = el("input", { type: "url", maxlength: "500", value: team.webhook_url || "", placeholder: "https://hooks.zapier.com/… (optional)" });
+  const notes = el("input", { type: "checkbox" }); notes.checked = team.include_notes !== false;
+  const save = el("button", { class: "primary small", type: "button", text: "Save calling team" });
+  const remove = team.org_id ? el("button", { class: "link", type: "button", text: "Remove calling team" }) : null;
+  const msg = el("span", { class: "sub", role: "status" });
+  const f = el("div", { class: "panel", style: "padding:10px;margin:8px 0", "data-team-form": "1" },
+    el("p", { class: "sub", style: "margin:0 0 6px", text: "Your calling team is the people who call owners for you (a cold-calling service, VAs or your own callers). " +
+      "BAP sends them each lead you pick: the owner, the property, every usable phone with its Do Not Call and permission flags, emails, and your notes. " +
+      "Give their email, their CRM's webhook address, or both. Ask your team or their CRM for an \"incoming webhook\" link; Zapier, GoHighLevel and most CRMs have one." }),
+    el("label", {}, "Team name", name), el("label", {}, "Team email", email), el("label", {}, "CRM webhook address (https)", hook),
+    el("label", { class: "check", style: "display:block;margin:6px 0" }, notes, " Include my lead notes"),
+    el("div", { class: "row2", style: "gap:10px" }, save, remove, msg));
+  save.onclick = async () => {
+    const e = email.value.trim(), h = hook.value.trim();
+    if (!e && !h) { msg.textContent = "Add their email, their CRM's webhook address, or both."; return; }
+    if (e && !/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(e)) { msg.textContent = "That email doesn't look right."; return; }
+    if (h && !/^https:\/\/\S+$/i.test(h)) { msg.textContent = "The webhook address has to start with https://"; return; }
+    save.disabled = true; msg.textContent = "Saving…";
+    let org = team.org_id;
+    if (!org) { await sb.rpc("ensure_org"); const { data: mem } = await sb.from("org_members").select("org_id").limit(1).single(); org = mem && mem.org_id; }
+    if (!org) { save.disabled = false; msg.textContent = "Couldn't find your company. Reload and try again."; return; }
+    const row = { org_id: org, team_name: name.value.trim() || "My calling team", email: e || null, webhook_url: h || null,
+      include_notes: notes.checked, updated_at: new Date().toISOString() };
+    const r = await sb.from("org_call_team").upsert(row).select().maybeSingle();
+    save.disabled = false;
+    if (r.error) { msg.textContent = /row-level security|permission/i.test(r.error.message) ? "Only your account's owner or an admin can set up the calling team." : r.error.message; return; }
+    msg.textContent = "Saved.";
+    if (onSaved) onSaved(r.data);
+  };
+  if (remove) remove.onclick = async () => {
+    if (!confirm("Remove your calling team? Leads stop going to them until you set it up again.")) return;
+    const r = await sb.from("org_call_team").delete().eq("org_id", team.org_id);
+    if (r.error) { msg.textContent = r.error.message; return; }
+    if (onSaved) onSaved(null);
+  };
+  return f;
+}
+// a spreadsheet of the leads, built by the same server code that emails the team
+async function callTeamCsv(ids, btn, msg) {
+  btn.disabled = true; msg.textContent = "Building the spreadsheet…";
+  const r = await sb.functions.invoke("call-team-send", { body: { lead_ids: ids, format: "csv" } });
+  btn.disabled = false;
+  let d = r.data;
+  if (!d && r.error) { d = { error: r.error.message }; try { d = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+  if (!d || !d.csv) { msg.textContent = (d && d.error) || "Couldn't build the spreadsheet."; return; }
+  const a = el("a", { href: URL.createObjectURL(new Blob([d.csv], { type: "text/csv" })), download: "bap-calling-team-" + new Date().toISOString().slice(0, 10) + ".csv" });
+  document.body.append(a); a.click(); a.remove();
+  msg.textContent = "Downloaded " + (d.count || ids.length) + " lead" + ((d.count || ids.length) === 1 ? "" : "s") + ".";
+}
+async function callTeamPanel() {
+  const host = $("acctCallTeam"); if (!host) return;
+  if (PRACTICE || DEMO) { host.classList.add("hidden"); return; }
+  const r = await sb.from("org_call_team").select("*").maybeSingle();
+  if (r.error && !/does not exist|schema cache/i.test(r.error.message)) { host.classList.add("hidden"); return; }
+  if (r.error) { host.classList.add("hidden"); return; }
+  host.textContent = ""; host.classList.remove("hidden");
+  host.append(el("h3", { style: "margin:0 0 6px", text: "Calling team" }));
+  const t = r.data;
+  const draw = (team) => {
+    while (host.childNodes.length > 1) host.lastChild.remove();
+    if (team) {
+      host.append(el("p", { class: "sub" }, el("b", { text: team.team_name }), " · Leads go to " +
+        [team.email, team.webhook_url ? "your CRM (" + (() => { try { return new URL(team.webhook_url).hostname; } catch (e) { return "webhook"; } })() + ")" : ""].filter(Boolean).join(" and ") + "."));
+      const ch = el("button", { class: "small", type: "button", text: "Change" });
+      ch.onclick = () => { ch.remove(); host.append(callTeamForm(team, draw)); };
+      host.append(ch);
+    } else {
+      host.append(el("p", { class: "sub", text: "Send leads to the people who call owners for you. Set it up once; then tick \"Send to my calling team\" on Work these leads in Pipeline." }));
+      host.append(callTeamForm(null, draw));
+    }
+  };
+  draw(t);
+}
 // AI call minutes: what the plan includes, what's left this month, the credit balance, and one-tap credit packs.
 function aiPrice(st) { return st && st.price_per_minute != null ? "$" + Number(st.price_per_minute).toFixed(2) : "$0.30"; }
 function aiBuyRow(msg, note) {
@@ -6436,11 +6673,12 @@ const BLITZ = [
   { key: "email", group: "Reach out", label: "Email from your own email app", svc: null, each: "lead", note: "Free. Opens your email app with the owners' emails in BCC; you press send." },
   { key: "text", group: "Reach out", label: "Text from your BAP number", svc: "sms_text", each: "text", note: "Only to phones with permission to text on file. Texting skip-traced numbers without it breaks the TCPA, so BAP locks them." },
   { key: "dial", group: "Reach out", label: "Auto dialer (Call my list)", svc: "dial", each: "dial", note: "You talk; BAP dials each number in turn. Plus answered minutes." },
-  { key: "ai_call", group: "Reach out", label: "AI calling", off: "Not available yet: BAP has no AI calling provider, and AI-voice calls to an owner's phone need their written permission first (FCC, 2024)." },
-  { key: "call_team", group: "Reach out", label: "Calling team", off: "Not available yet: no calling partner is signed up." },
+  { key: "ai_call", group: "Reach out", label: "AI calling", svc: "ai_call_minute", each: "minute", note: "Calls only numbers with the owner's written permission for AI calls on file (an FCC rule since 2024). It says it's an AI calling for your business and stops if they say stop. Charged per minute of talk." },
+  { key: "call_team", group: "Reach out", label: "Send to my calling team", svc: null, each: "lead", note: "Free. Sends your team each owner, the property, the phones with Do Not Call and permission flags, and your notes, by email or into their CRM." },
 ];
 // what each picked service would do and cost, from what BAP knows about each lead (pure: the tests run it)
-function blitzPlan(facts, picks, prices, postcardSvc) {
+// incl: how many of each service the member's plan still includes this month (those cost nothing; the rest are priced)
+function blitzPlan(facts, picks, prices, postcardSvc, incl) {
   const out = []; let total = 0;
   const price = (k) => prices && prices[k] != null && isFinite(Number(prices[k])) ? Number(prices[k]) : 0;
   for (const s of BLITZ) {
@@ -6454,13 +6692,17 @@ function blitzPlan(facts, picks, prices, postcardSvc) {
           : s.key === "letter" && f.held ? "" : !f.mailAddr ? "no mailing address on file" : "")
         : s.key === "email" ? (f.emails.length || picks.has("skiptrace") ? "" : "no email on file")
         : s.key === "text" ? (f.textable ? "" : f.phones ? "no permission to text on file" : "no phone with permission to text")
-        : s.key === "dial" ? (f.phones || picks.has("skiptrace") ? "" : "no phone on file") : "";
+        : s.key === "dial" || s.key === "call_team" ? (f.phones || picks.has("skiptrace") ? "" : "no phone on file")
+        : s.key === "ai_call" ? ((f.aiPoints || []).length ? "" : "no number with written permission for AI calls") : "";
       (why ? skip : go).push(why ? { f, why } : f);
     }
     const svc = s.key === "postcard" ? "mail_" + (postcardSvc || "postcard_6x9") : s.svc;
-    const each = svc ? price(svc) : 0, cost = Math.round(go.length * each * 100) / 100;
+    // AI calls are priced by the minute, and minutes aren't known until the calls end, so they stay out of the total
+    const each = svc ? price(svc) : 0, perMinute = s.each === "minute";
+    const included = svc && !perMinute && incl && incl[svc] > 0 ? Math.min(go.length, Number(incl[svc])) : 0;
+    const cost = perMinute ? 0 : Math.round((go.length - included) * each * 100) / 100;
     total += cost;
-    out.push({ key: s.key, label: s.label, go, skip, each, cost });
+    out.push({ key: s.key, label: s.label, go, skip, each, cost, included, perMinute });
   }
   return { rows: out, total: Math.round(total * 100) / 100 };
 }
@@ -6485,23 +6727,26 @@ async function blitzFacts(rows) {
     readIn("contacts", "id, lead_id, litigator, deceased, match", "lead_id", lids)]);
   // a number the trace vendor gave for a namesake at another address isn't the owner's, so it doesn't count (Dec 2026)
   const contacts = contactsAll.filter((c) => c.match !== "mismatch" && c.match !== "unconfirmed");
-  const points = contacts.length ? await readIn("contact_points", "id, contact_id, kind, value, opted_out_at", "contact_id", contacts.map((c) => c.id)) : [];
+  const points = contacts.length ? await readIn("contact_points", "id, contact_id, kind, value, opted_out_at, wrong_number_at", "contact_id", contacts.map((c) => c.id)) : [];
   const phoneIds = points.filter((p) => p.kind === "phone").map((p) => p.id);
   const consents = phoneIds.length ? await readIn("consents", "contact_point_id, kind, revoked_at", "contact_point_id", phoneIds) : [];
   const dealIds = leads.map((l) => l.market_deal_id).filter(Boolean);
   const deals = dealIds.length ? await readIn("market_deals", "id, source_kind", "id", dealIds) : [];
   const wsDeal = new Set(deals.filter((d) => d.source_kind === "wholesaler").map((d) => d.id));
   const okText = new Set(consents.filter((k) => k.kind === "sms" && !k.revoked_at).map((k) => k.contact_point_id));
+  const okAi = new Set(consents.filter((k) => k.kind === "ai_call" && !k.revoked_at).map((k) => k.contact_point_id));
   return rows.map((r) => {
     const L = leads.find((x) => x.id === r.lead_id) || {}, p = props.find((x) => x.id === r.property_id) || {};
     const cs = contacts.filter((c) => c.lead_id === r.lead_id), pts = points.filter((x) => cs.some((c) => c.id === x.contact_id));
     const phones = pts.filter((x) => x.kind === "phone");
-    const textable = phones.some((x) => !x.opted_out_at && okText.has(x.id) && !cs.some((c) => c.id === x.contact_id && (c.litigator || c.deceased)));
+    const usable = (x) => !x.opted_out_at && !x.wrong_number_at && !cs.some((c) => c.id === x.contact_id && (c.litigator || c.deceased));
+    const textable = phones.some((x) => usable(x) && okText.has(x.id));
+    const aiPoints = phones.filter((x) => usable(x) && okAi.has(x.id)).map((x) => x.id);
     const mine = outs.filter((o) => o.property_id === r.property_id);
     const mailed = new Set(mine.filter((o) => o.status !== "failed" && o.status !== "held").map((o) => String(o.piece || "").startsWith("postcard") ? "postcard" : o.piece));
     return { lead_id: r.lead_id, property_id: r.property_id, label: p.address_line || r.label || "this lead", owner: p.owner_name || "",
       ws: L.source === "wholesaler" || wsDeal.has(L.market_deal_id), dnm: !!L.do_not_mail, mailAddr: String(p.owner_mail_addr || "").trim(),
-      held: mine.find((o) => o.status === "held" && o.body_html) || null, mailed, phones: phones.length, textable,
+      held: mine.find((o) => o.status === "held" && o.body_html) || null, mailed, phones: phones.filter((x) => !x.wrong_number_at).length, textable, aiPoints,
       emails: pts.filter((x) => x.kind === "email" && !x.opted_out_at).map((x) => x.value).filter(Boolean) };
   });
 }
@@ -6514,6 +6759,39 @@ function blitzEmailBody(mo, b, where) {
     "you pick the closing date, and there are no agent fees.\n\nIf you'd consider selling, reply here" + (phone ? " or call or text me at " + phone : "") + ".\n\n" +
     [name, b.business_name, addr].filter(Boolean).join("\n") + "\n\nIf you'd rather not hear from me, reply \"remove\" and I won't email you again.";
 }
+// What each service costs this account (Dec 9 2026: the owner's screen said "$0.00 each" because BAP doesn't bill itself).
+// The owner's own account sees what BAP pays its vendors; a comped account sees that BAP covers it; everyone else sees
+// their price and how many their plan still includes this month. Falls back to my_services before migration 140.
+async function blitzCosts() {
+  const r = await sb.rpc("my_service_costs");
+  if (!r.error && Array.isArray(r.data) && r.data.length) {
+    const mode = r.data[0].exempt ? "owner" : r.data[0].comped ? "comped" : "member";
+    const prices = {}, incl = {};
+    for (const x of r.data) {
+      prices[x.key] = mode === "owner" ? (x.vendor_cost != null ? Number(x.vendor_cost) : null) : Number(x.billed);
+      if (mode === "member" && Number(x.included_left) > 0) incl[x.key] = Number(x.included_left);
+    }
+    return { mode, prices, incl };
+  }
+  const svc = await servicePrices(), prices = {};
+  for (const [k, v] of Object.entries(svc || {})) prices[k] = v && v.my_price;
+  return { mode: "member", prices, incl: {} };
+}
+// how one service's price reads on its line (pure: the tests run it)
+function blitzPriceWords(mode, each, perMinute, included) {
+  if (each == null) return "";
+  const unit = perMinute ? " a minute" : " each";
+  if (mode === "owner") return "BAP pays " + usd(each) + unit + " (not charged to you)";
+  if (mode === "comped" || !(Number(each) > 0)) return "Covered by BAP";
+  return (included ? included + " included in your plan, then " : "") + usd(each) + unit;
+}
+function blitzTotalWords(mode, total, n, extras) {
+  const what = "for " + n + " lead" + (n === 1 ? "" : "s");
+  const more = extras.length ? ", plus " + extras.join(" and ") : "";
+  if (mode === "owner") return "BAP's cost " + what + ": about " + usd(total) + more + ". Nothing comes out of your credits.";
+  if (mode === "comped") return "Covered by BAP " + what + ". Nothing comes out of your credits.";
+  return "Total " + what + ": about " + usd(total) + " from your credits" + more + ".";
+}
 async function openBlitz(host, rows, opts) {
   opts = opts || {};
   host.textContent = ""; host.classList.remove("hidden");
@@ -6524,59 +6802,96 @@ async function openBlitz(host, rows, opts) {
   host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" },
     el("h3", { style: "margin:0", text: many ? "Work these " + n + " leads" : "Work this lead" }), close), status);
   if (host.scrollIntoView) host.scrollIntoView({ behavior: "smooth", block: "start" });
-  let facts, svc, mo;
+  let facts, costs, mo, team;
   try {
-    [facts, svc, mo] = await Promise.all([blitzFacts(rows), servicePrices(), sb.from("org_mailing").select("*").maybeSingle().then((r) => r.data)]);
+    [facts, costs, mo, team] = await Promise.all([blitzFacts(rows), blitzCosts(), sb.from("org_mailing").select("*").maybeSingle().then((r) => r.data),
+      sb.from("org_call_team").select("*").maybeSingle().then((r) => r.data, () => null)]);
     try { await biz(); } catch (e) { /* the email signature is best effort */ }
   } catch (e) { status.textContent = "Couldn't check these leads just now: " + (e.message || e); return; }
-  const prices = {}; for (const [k, v] of Object.entries(svc || {})) prices[k] = v && v.my_price;
+  const { mode, prices, incl } = costs;
+  const reopen = () => openBlitz(host, rows, opts);
   const picks = new Set();
   const size = el("select", { "aria-label": "Postcard size" }, el("option", { value: "postcard_6x9", text: "6x9 handwritten style" }), el("option", { value: "postcard_4x6", text: "4x6" }));
-  const boxes = new Map(), lines = new Map();
+  const boxes = new Map(), lines = new Map(), extra = new Map();
   const allBox = el("input", { type: "checkbox" });
   const list = el("div", { class: "blitz" });
+  const side = el("div");   // the Record permission screen and the calling team setup open here
+  // Record permission: for the owners who said yes, so texts and AI calls can go to them
+  const permLink = () => {
+    const b = el("button", { class: "link", type: "button", text: "Record permission", "data-blitz-perm": "1" });
+    b.onclick = () => { side.textContent = ""; openConsentBulk(side, rows, { onDone: reopen, onClose: () => { side.textContent = ""; } }); };
+    return b;
+  };
   let group = "";
   for (const s of BLITZ) {
     if (s.group !== group) { group = s.group; list.append(el("div", { class: "sub", style: "margin:10px 0 2px;font-weight:600", text: group })); }
-    const cb = el("input", { type: "checkbox" }); boxes.set(s.key, cb);
+    const cb = el("input", { type: "checkbox", "data-blitz": s.key }); boxes.set(s.key, cb);
     const line = el("div", { class: "sub", text: s.off || s.note }); lines.set(s.key, line);
+    const more = el("div", { class: "sub" }); extra.set(s.key, more);
     if (s.off) { cb.disabled = true; }
     cb.onchange = () => { if (cb.checked) picks.add(s.key); else picks.delete(s.key); refresh(); };
     list.append(el("label", { class: "check", style: "display:block;margin:4px 0" + (s.off ? ";opacity:.6" : "") }, cb, " ", el("b", { text: s.label }),
-      s.key === "postcard" ? el("span", {}, " ", size) : null, line));
+      s.key === "postcard" ? el("span", {}, " ", size) : null, line), more);
   }
+  // what's needed before texts, AI calls and the calling team can go: a way forward right under each
+  const textless = facts.filter((f) => !f.ws && !f.textable).length, ailess = facts.filter((f) => !f.ws && !(f.aiPoints || []).length).length;
+  const sp = (t) => el("span", { text: t });
+  if (textless) extra.get("text").append(sp("Got an owner's OK to text? "), permLink(), sp(" for them first."));
+  if (ailess) extra.get("ai_call").append(sp(ailess === n ? (many ? "None of these owners has" : "This owner doesn't have") + " written permission for AI calls on file yet. " : ailess + " of " + n + " don't have it yet. "),
+    permLink(), sp(" when you have it in writing."));
+  const teamLine = extra.get("call_team");
+  const drawTeam = () => {
+    teamLine.textContent = "";
+    if (team) { teamLine.append(sp("Goes to " + [team.email, team.webhook_url ? "your CRM (" + (() => { try { return new URL(team.webhook_url).hostname; } catch (e) { return "webhook"; } })() + ")" : ""].filter(Boolean).join(" and ") + ". "));
+      const ch = el("button", { class: "link", type: "button", text: "Change" }); ch.onclick = () => { side.textContent = ""; side.append(callTeamForm(team, (t) => { team = t; side.textContent = ""; drawTeam(); })); }; teamLine.append(ch); return; }
+    const set = el("button", { class: "link", type: "button", text: "Set up your calling team", "data-team-setup": "1" });
+    set.onclick = () => { side.textContent = ""; side.append(callTeamForm(null, (t) => { team = t; side.textContent = ""; drawTeam(); })); };
+    teamLine.append(sp("Not set up yet. "), set, sp(" (their email, or their CRM's webhook address, takes a minute). Until then, Run gives you a spreadsheet of these leads to send them."));
+  };
+  drawTeam();
   allBox.onchange = () => { for (const s of BLITZ) if (!s.off) { boxes.get(s.key).checked = allBox.checked; if (allBox.checked) picks.add(s.key); else picks.delete(s.key); } refresh(); };
   size.onchange = () => refresh();
   const total = el("p", { style: "margin:10px 0 4px;font-weight:600" });
   const run = el("button", { class: "primary", type: "button", text: "Run" });
   const msg = el("p", { class: "sub", role: "status" }), setup = el("div"), after = el("div");
   const skippedBox = el("div", { class: "sub" });
-  status.textContent = many ? "Pick what to do for all " + n + " leads, or All. Prices show before anything runs." : "Pick what to do, or All. Prices show before anything runs.";
-  host.append(el("label", { class: "check", style: "display:block;margin:8px 0" }, allBox, " ", el("b", { text: "All" })), list, total, skippedBox,
+  status.textContent = (many ? "Pick what to do for all " + n + " leads, or All." : "Pick what to do, or All.") +
+    (mode === "owner" ? " Prices show what BAP pays its vendors; nothing is charged to you." : " Prices show before anything runs.");
+  host.append(el("label", { class: "check", style: "display:block;margin:8px 0" }, allBox, " ", el("b", { text: "All" })), list, side, total, skippedBox,
     el("div", { class: "row2" }, run), msg, setup, after);
-  let plan = blitzPlan(facts, picks, prices, size.value);
+  let plan = blitzPlan(facts, picks, prices, size.value, incl);
+  const extras = () => [picks.has("dial") ? "answered call minutes" : "", picks.has("ai_call") && plan.rows.some((p) => p.key === "ai_call" && p.go.length) ?
+    "AI call minutes" + (prices.ai_call_minute != null && mode !== "comped" ? " at " + usd(prices.ai_call_minute) + " a minute" : "") : ""].filter(Boolean);
   function refresh() {
-    plan = blitzPlan(facts, picks, prices, size.value);
+    plan = blitzPlan(facts, picks, prices, size.value, incl);
     allBox.checked = BLITZ.every((s) => s.off || picks.has(s.key));
     for (const s of BLITZ) {
       if (s.off) continue;
       const p = plan.rows.find((x) => x.key === s.key), svcKey = s.key === "postcard" ? "mail_" + size.value : s.svc;
-      const each = svcKey && prices[svcKey] != null ? usd(prices[svcKey]) + " each" : s.svc ? "" : "Free";
+      const left = svcKey && incl[svcKey] ? Number(incl[svcKey]) : 0;
+      const each = svcKey ? blitzPriceWords(mode, prices[svcKey], s.each === "minute", left) : "Free";
       lines.get(s.key).textContent = [each, p ? p.go.length + " of " + n + (p.cost ? " = " + usd(p.cost) : "") : "", s.note].filter(Boolean).join(" · ");
     }
-    total.textContent = picks.size ? "Total for " + n + " lead" + (many ? "s" : "") + ": about " + usd(plan.total) + (picks.has("dial") ? " plus answered call minutes" : "") : "Nothing picked yet.";
+    total.textContent = picks.size ? blitzTotalWords(mode, plan.total, n, extras()) : "Nothing picked yet.";
     skippedBox.textContent = "";
     for (const p of plan.rows) if (p.skip.length) skippedBox.append(el("div", { text: p.label + " skips " + p.skip.length + ": " +
       p.skip.slice(0, 4).map((x) => x.f.label + " (" + x.why + ")").join(", ") + (p.skip.length > 4 ? " and " + (p.skip.length - 4) + " more" : "") }));
     run.disabled = !plan.rows.some((p) => p.go.length);
-    run.textContent = plan.rows.length ? "Run " + plan.rows.filter((p) => p.go.length).length + " service" + (plan.rows.filter((p) => p.go.length).length === 1 ? "" : "s") + " · about " + usd(plan.total) : "Run";
+    const k = plan.rows.filter((p) => p.go.length).length;
+    run.textContent = plan.rows.length ? "Run " + k + " service" + (k === 1 ? "" : "s") + (mode === "member" ? " · about " + usd(plan.total) : "") : "Run";
   }
   refresh();
   run.onclick = () => {
     if (run.disabled) return;
     const doing = plan.rows.filter((p) => p.go.length);
-    const ask = "Run these for " + n + " lead" + (many ? "s" : "") + "?\n\n" + doing.map((p) => "• " + p.label + ": " + p.go.length + (p.each ? " × " + usd(p.each) + " = " + usd(p.cost) : "")).join("\n") +
-      "\n\nAbout " + usd(plan.total) + " in all" + (picks.has("dial") ? ", plus answered call minutes" : "") + ". Mail prints within a business day and texts go out within minutes." +
+    const spend = mode === "owner" ? "About " + usd(plan.total) + " of BAP's vendor costs; nothing comes out of your credits" :
+      mode === "comped" ? "Covered by BAP; nothing comes out of your credits" : "About " + usd(plan.total) + " from your credits";
+    const ai = doing.find((p) => p.key === "ai_call"), tm = doing.find((p) => p.key === "call_team");
+    const ask = "Run these for " + n + " lead" + (many ? "s" : "") + "?\n\n" + doing.map((p) => "• " + p.label + ": " + p.go.length +
+        (p.perMinute ? " (by the minute)" : p.each && mode === "member" ? " × " + usd(p.each) + " = " + usd(p.cost) + (p.included ? " (" + p.included + " included in your plan)" : "") : "")).join("\n") +
+      "\n\n" + spend + (extras().length ? ", plus " + extras().join(" and ") : "") + ". Mail prints within a business day and texts go out within minutes." +
+      (ai ? " The AI calls " + ai.go.length + " owner" + (ai.go.length === 1 ? "" : "s") + " now, up to 3 at a time; keep this page open until every call has started." : "") +
+      (tm ? (team ? " " + tm.go.length + " lead" + (tm.go.length === 1 ? " goes" : "s go") + " to your calling team." : " Your calling team isn't set up, so you get a spreadsheet to send them.") : "") +
       (picks.has("email") || picks.has("dial") ? " Email and calling open for you at the end." : "");
     if (!confirm(ask)) return;
     const mailing = doing.some((p) => p.key === "letter" || p.key === "postcard");
@@ -6585,7 +6900,7 @@ async function openBlitz(host, rows, opts) {
   };
   const go = async () => {
     run.disabled = true; for (const cb of boxes.values()) cb.disabled = true; allBox.disabled = size.disabled = true;
-    const res = await blitzRun(facts, plan, { size: size.value, say: (t) => { msg.textContent = t; } });
+    const res = await blitzRun(facts, plan, { size: size.value, team, say: (t) => { msg.textContent = t; } });
     msg.textContent = "";
     after.append(el("p", { style: "font-weight:600;margin:8px 0 4px", text: "Done." }), ...res.lines.map((t) => el("div", { class: "sub", text: t })));
     // email and calling need the member: they open from a tap, with whatever the skip trace found
@@ -6609,6 +6924,13 @@ async function openBlitz(host, rows, opts) {
         b.onclick = () => { if ($("pipe").classList.contains("hidden")) setView("pipe"); openListDialer({ leadIds: ids }); };
         after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, el("span", { class: "sub", text: "Opens Call my list on these leads. You start each session." })));
       }
+    }
+    if (res.teamIds && res.teamIds.length) {
+      const b = el("button", { class: "small", type: "button", text: "Download spreadsheet of " + res.teamIds.length + " lead" + (res.teamIds.length === 1 ? "" : "s"), "data-team-csv": "1" });
+      const m = el("span", { class: "sub", role: "status" });
+      b.onclick = () => callTeamCsv(res.teamIds, b, m);
+      after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, m));
+      if (!team) callTeamCsv(res.teamIds, b, m);
     }
     if (opts.onDone) opts.onDone();
   };
@@ -6669,7 +6991,54 @@ async function blitzRun(facts, plan, o) {
     const locked = facts.filter((f) => !f.ws && !f.textable).length;
     lines.push(p.label + ": " + ok + " queued" + (bad ? ", " + bad + " not (" + why + ")" : "") + (locked ? ". " + locked + " lead" + (locked === 1 ? " has" : "s have") + " no phone with permission to text" : "") + ".");
   }
-  return { facts, lines };
+  // AI calls (Dec 9 2026): one call per owner, to the first number with written permission for AI calls on file. The server
+  // checks the permission, calling hours, credits and its 3-at-a-time limit again; at that limit this waits and tries again.
+  let teamIds = null;
+  if (has("ai_call")) {
+    const p = has("ai_call"), sleep = o.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
+    const go = facts.filter((f) => !f.ws && (f.aiPoints || []).length && p.go.some((g) => g.lead_id === f.lead_id));
+    let ok = 0, prac = 0, bad = 0, why = "", pracWhy = "", stopped = 0;
+    for (let i = 0; i < go.length; i++) {
+      const f = go[i];
+      for (let tries = 0; ; tries++) {
+        say("AI call " + (i + 1) + " of " + go.length + ": " + f.label + "…");
+        const r = await sb.functions.invoke("ai-call", { body: { point_id: f.aiPoints[0], language: o.lang || "en" } });
+        let d = r.data;
+        if (!d && r.error) { d = { ok: false, reason: r.error.message }; try { d = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+        d = d || { ok: false, reason: "Couldn't start the call." };
+        if (!d.ok && /already running/i.test(d.reason || "") && tries < 40) {
+          say("Three AI calls are going. Waiting for one to end before calling " + f.label + " (" + (i + 1) + " of " + go.length + "). Keep this page open.");
+          await sleep(30000); continue;
+        }
+        if (d.ok && d.practice) { prac++; pracWhy = pracWhy || d.reason || ""; }
+        else if (d.ok) ok++;
+        else { bad++; why = why || d.reason || "couldn't start"; if (d.needs_credits) stopped = go.length - i - 1; }
+        break;
+      }
+      if (stopped) break;
+    }
+    const missing = p.go.length - go.length;
+    lines.push(p.label + ": " + (ok ? ok + " call" + (ok === 1 ? "" : "s") + " started; summaries show on each lead when the call ends" : "no calls started") +
+      (prac ? ". " + prac + " ran in practice mode, so no real call went out" + (pracWhy ? " (" + pracWhy + ")" : "") : "") +
+      (bad ? ". " + bad + " didn't (" + why + ")" : "") + (stopped ? ". " + stopped + " not tried, since credits ran out" : "") +
+      (missing ? ". " + missing + " lost written permission before the call" : "") + ".");
+  }
+  // the calling team gets these leads by email and/or in their CRM; without a team set up, the member gets a spreadsheet
+  if (has("call_team")) {
+    const p = has("call_team");
+    teamIds = facts.filter((f) => !f.ws && p.go.some((g) => g.lead_id === f.lead_id)).map((f) => f.lead_id);
+    if (!o.team) lines.push(p.label + ": your calling team isn't set up, so nothing was sent. Download the spreadsheet below and send it to them.");
+    else {
+      say("Sending " + teamIds.length + " lead" + (teamIds.length === 1 ? "" : "s") + " to your calling team…");
+      const r = await sb.functions.invoke("call-team-send", { body: { lead_ids: teamIds } });
+      let d = r.data;
+      if (!d && r.error) { d = { ok: false, error: r.error.message }; try { d = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+      d = d || {};
+      lines.push(p.label + ": " + (d.ok ? (d.count || teamIds.length) + " lead" + ((d.count || teamIds.length) === 1 ? "" : "s") + " sent to " + (d.sent || []).join(" and ") +
+        ((d.failed || []).length ? ". Didn't reach " + d.failed.join(" and ") : "") : "not sent (" + (d.error || (d.failed || []).join(", ") || "couldn't send") + ")") + ".");
+    }
+  }
+  return { facts, lines, teamIds };
 }
 async function renderMailSection(leadId, propertyId, dp, ws, saved) {
   const head = el("h3", { text: "Mail the owner", style: "margin-top:16px" });

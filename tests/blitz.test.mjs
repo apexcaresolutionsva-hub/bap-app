@@ -31,13 +31,83 @@ function load(rpcImpl) {
   return { ...fn(sb, blitzFacts), calls, setRefetch: (f) => { refetched = f; } };
 }
 
-test("the menu lists every outreach service BAP has, and AI calling and the calling team are off with a reason", () => {
+test("the menu lists every outreach service BAP has; AI calling needs written permission and the calling team is free", () => {
   const { BLITZ } = load();
   const keys = BLITZ.map((s) => s.key);
   for (const k of ["skiptrace", "letter", "postcard", "email", "text", "dial", "ai_call", "call_team", "valuation", "ai"]) assert.ok(keys.includes(k), k);
-  assert.match(BLITZ.find((s) => s.key === "ai_call").off, /no AI calling provider/);
-  assert.match(BLITZ.find((s) => s.key === "call_team").off, /Not available yet/);
+  // Dec 9 2026: "it has a tick box for AI calling. It won't let me do that" / "Not available yet. No calling partner is signed up"
+  const ai = BLITZ.find((s) => s.key === "ai_call"), team = BLITZ.find((s) => s.key === "call_team");
+  assert.equal(ai.off, undefined); assert.equal(team.off, undefined);
+  assert.match(ai.note, /written permission/); assert.equal(ai.svc, "ai_call_minute"); assert.equal(ai.each, "minute");
+  assert.match(team.note, /Do Not Call/); assert.equal(team.svc, null);
   assert.equal(BLITZ.find((s) => s.key === "letter").off, undefined);
+  assert.ok(BLITZ.every((s) => !s.off));
+});
+
+test("AI calls go only to owners with written permission on file, priced by the minute and kept out of the total", () => {
+  const { blitzPlan } = load();
+  const facts = [F({ id: 1, phones: 2, aiPoints: ["pt1"] }), F({ id: 2, phones: 3 }), F({ id: 3, ws: true, aiPoints: ["pt3"] })];
+  const p = blitzPlan(facts, new Set(["ai_call", "call_team"]), { ...PRICES, ai_call_minute: 0.3 });
+  const ai = p.rows.find((r) => r.key === "ai_call"), team = p.rows.find((r) => r.key === "call_team");
+  assert.deepEqual(ai.go.map((f) => f.lead_id), ["L1"]);
+  assert.equal(ai.skip.find((x) => x.f.lead_id === "L2").why, "no number with written permission for AI calls");
+  assert.equal(ai.skip.find((x) => x.f.lead_id === "L3").why, "a wholesaler has this owner under contract");
+  assert.equal(ai.each, 0.3); assert.equal(ai.cost, 0); assert.equal(ai.perMinute, true);
+  assert.deepEqual(team.go.map((f) => f.lead_id), ["L1", "L2"]); assert.equal(team.cost, 0);
+  assert.equal(p.total, 0);
+});
+
+test("what the plan still includes this month costs nothing; the rest is priced", () => {
+  const { blitzPlan } = load();
+  const facts = [F({ id: 1 }), F({ id: 2 }), F({ id: 3 })];
+  const p = blitzPlan(facts, new Set(["skiptrace", "letter"]), PRICES, null, { skiptrace: 2 });
+  const st = p.rows.find((r) => r.key === "skiptrace");
+  assert.equal(st.included, 2); assert.equal(st.cost, 0.15);
+  assert.equal(p.rows.find((r) => r.key === "letter").included, 0);
+  assert.equal(p.total, Math.round((0.15 + 3 * 1.79) * 100) / 100);
+});
+
+test("prices read as what this account really pays: BAP's vendor cost for the owner, covered for comped, plan then price for members", () => {
+  const w = new Function(slice("const usd = ", ";\n") + "\n" + slice("function blitzPriceWords(", "\n}\n") + "\n" + slice("function blitzTotalWords(", "\n}\n") +
+    "\nreturn { blitzPriceWords, blitzTotalWords };")();
+  assert.equal(w.blitzPriceWords("owner", 0.987, false, 0), "BAP pays $0.99 each (not charged to you)");
+  assert.equal(w.blitzPriceWords("owner", 0.15, true, 0), "BAP pays $0.15 a minute (not charged to you)");
+  assert.equal(w.blitzPriceWords("comped", 0, false, 0), "Covered by BAP");
+  assert.equal(w.blitzPriceWords("member", 1.75, false, 0), "$1.75 each");
+  assert.equal(w.blitzPriceWords("member", 0.15, false, 12), "12 included in your plan, then $0.15 each");
+  assert.equal(w.blitzPriceWords("member", null, false, 0), "");
+  assert.equal(w.blitzTotalWords("owner", 24.5, 28, []), "BAP's cost for 28 leads: about $24.50. Nothing comes out of your credits.");
+  assert.equal(w.blitzTotalWords("member", 3, 2, ["AI call minutes at $0.30 a minute"]), "Total for 2 leads: about $3.00 from your credits, plus AI call minutes at $0.30 a minute.");
+  assert.doesNotMatch(w.blitzTotalWords("owner", 0, 1, []), /\$0\.00 each/);
+});
+
+test("Run starts one AI call per owner, waits when three are going, and stops when credits run out", async () => {
+  const replies = [{ ok: true }, { ok: false, reason: "Three AI calls are already running for your account. Try again in a few minutes." }, { ok: true },
+    { ok: true, practice: true, reason: "Practice mode" }, { ok: false, needs_credits: true, reason: "Add credits" }];
+  const calls = [], slept = [];
+  const sb = { rpc: async () => ({ data: {} }), functions: { invoke: async (name, o) => { calls.push([name, o.body]); return { data: replies.shift() }; } } };
+  const m = new Function("sb", "blitzFacts", src + "\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r);
+  const facts = [1, 2, 3, 4, 5].map((i) => F({ id: i, phones: 1, aiPoints: ["pt" + i, "x" + i] }));
+  const res = await m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai_call"]), PRICES), { sleep: async (ms) => slept.push(ms) });
+  assert.deepEqual(calls.map((c) => c[1].point_id), ["pt1", "pt2", "pt2", "pt3", "pt4"]);   // first permitted number; lead 2 retried; lead 5 not tried
+  assert.ok(calls.every((c) => c[0] === "ai-call"));
+  assert.deepEqual(slept, [30000]);
+  const line = res.lines.find((l) => l.startsWith("AI calling"));
+  assert.match(line, /2 calls started/); assert.match(line, /1 ran in practice mode/); assert.match(line, /1 didn't \(Add credits\)/); assert.match(line, /1 not tried, since credits ran out/);
+});
+
+test("the calling team gets the leads when it's set up; otherwise nothing is sent and the leads come back for a spreadsheet", async () => {
+  const calls = [];
+  const sb = { rpc: async () => ({ data: {} }), functions: { invoke: async (name, o) => { calls.push([name, o.body]); return { data: { ok: true, count: 2, sent: ["email to team@x.co"], failed: [] } }; } } };
+  const m = new Function("sb", "blitzFacts", src + "\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r);
+  const facts = [F({ id: 1, phones: 1 }), F({ id: 2, phones: 2 }), F({ id: 3 })];
+  const plan = m.blitzPlan(facts, new Set(["call_team"]), PRICES);
+  const off = await m.blitzRun(facts, plan, {});
+  assert.equal(calls.length, 0); assert.deepEqual(off.teamIds, ["L1", "L2"]);
+  assert.match(off.lines[0], /isn't set up, so nothing was sent/);
+  const on = await m.blitzRun(facts, plan, { team: { email: "team@x.co" } });
+  assert.deepEqual(calls, [["call-team-send", { lead_ids: ["L1", "L2"] }]]);
+  assert.equal(on.lines[0], "Send to my calling team: 2 leads sent to email to team@x.co.");
 });
 
 test("the plan prices each pick per lead and totals it, skipping what can't be done with the reason", () => {
@@ -134,7 +204,8 @@ test("the menu only runs after Run and a yes, and email and calling open from th
   assert.doesNotMatch(menu.slice(0, menu.indexOf("run.onclick")), /blitzRun|mail_queue|queue_text|functions\.invoke|openListDialer\(/);
   assert.match(menu, /b\.onclick = \(\) => openExternal\("mailto:/);
   assert.match(menu, /b\.onclick = \(\) => \{ if \(\$\("pipe"\)\.classList\.contains\("hidden"\)\) setView\("pipe"\); openListDialer\(\{ leadIds: ids \}\); \};/);
-  assert.match(menu, /Total for /);
+  assert.match(menu, /blitzTotalWords\(mode, plan\.total/);
+  assert.match(menu, /blitzCosts\(\)/);
 });
 
 test("the Pipeline page always shows Select all, and Work these leads opens the menu on exactly the checked leads", () => {
@@ -143,6 +214,7 @@ test("the Pipeline page always shows Select all, and Work these leads opens the 
   assert.match(bulk, /if \(!n\) \{ if \(pShown\.length\) box\.append\(.*selAll/);
   assert.match(bulk, /pShown\.filter\(\(r\) => pSel\.has\(r\.lead_id\)\)/);
   assert.match(bulk, /openBlitz\(\$\("pWork"\), rows/);
+  assert.match(bulk, /openConsentBulk\(host, rows/);           // Record permission for the checked leads
   assert.match(html, /id="pWork"/);
   const load = slice("async function loadPipeline() {", "\n$(\"pAll\").onchange");
   assert.match(load, /updateBulk\(\);   \/\/ the Select all bar/);
@@ -166,21 +238,24 @@ class FakeNode {
 const all = (n) => n && n.children ? [n, ...n.children.flatMap(all)] : [];
 const txt = (n) => n == null ? "" : n.nodeType === 3 ? n.text : (n.textContent || "") + " " + (n.children || []).map(txt).join(" ");
 const textEl = (box, re) => all(box).find((n) => re.test(n.textContent || ""));
-function menu({ confirmAnswer = true, ready = true } = {}) {
+function menu({ confirmAnswer = true, ready = true, mode = "member", team = null } = {}) {
   const calls = [], confirms = [];
   const document = { createElement: (t) => new FakeNode(t), createTextNode: (t) => ({ nodeType: 3, text: t }) };
   const sb = {
     rpc: async (name, args) => { calls.push([name, args]); return { data: { queued: (args.p_property_ids || []).length, skipped: 0 } }; },
     functions: { invoke: async (name, o) => { calls.push([name, o.body]); return { data: {} }; } },
-    from: () => ({ select: () => ({ maybeSingle: async () => ({ data: { ok: 1 } }) }) }),
+    from: (t) => ({ select: () => ({ maybeSingle: async () => ({ data: t === "org_call_team" ? team : { ok: 1 } }) }) }),
   };
   const facts = [F({ id: 1, phones: 1, textable: true, emails: ["o@x.co"] }), F({ id: 2 })];
-  const code = slice("const el = (tag, attrs = {}, ...kids) => {", "\n};") + "\n" + src + "\n" + slice("function blitzEmailBody(", "\n}\n") + "\n" + slice("async function openBlitz(", "\n// runs the plan in order");
-  const fn = new Function("document", "sb", "confirm", "blitzFacts", "servicePrices", "biz", "mailReady", "mailSetupForm", "openExternal", "openListDialer", "setView", "$", "bizCache",
-    code + "\nreturn { openBlitz };");
+  const code = slice("const el = (tag, attrs = {}, ...kids) => {", "\n};") + "\n" + src + "\n" + slice("function blitzEmailBody(", "\n}\n") + "\n" +
+    slice("function blitzPriceWords(", "\n}\n") + "\n" + slice("function blitzTotalWords(", "\n}\n") + "\n" + slice("async function openBlitz(", "\n// runs the plan in order");
+  const fn = new Function("document", "sb", "confirm", "blitzFacts", "blitzCosts", "biz", "mailReady", "mailSetupForm", "openExternal", "openListDialer", "setView", "$", "bizCache",
+    "openConsentBulk", "callTeamForm", "callTeamCsv", code + "\nreturn { openBlitz };");
+  const costs = mode === "owner" ? { mode, prices: { ...PRICES, mail_letter: 0.827, ai_call_minute: 0.15 }, incl: {} } : { mode, prices: { ...PRICES, ai_call_minute: 0.3 }, incl: {} };
   const mod = fn(document, sb, (t) => { confirms.push(t); return confirmAnswer; }, async () => facts,
-    async () => Object.fromEntries(Object.entries(PRICES).map(([k, v]) => [k, { my_price: v }])), async () => ({}), () => ready,
-    () => calls.push(["setup"]), (u) => calls.push(["open", u]), (o) => calls.push(["dialer", o]), () => {}, () => new FakeNode("div"), {});
+    async () => costs, async () => ({}), () => ready,
+    () => calls.push(["setup"]), (u) => calls.push(["open", u]), (o) => calls.push(["dialer", o]), () => {}, () => new FakeNode("div"), {},
+    (h, rows) => calls.push(["perm", rows.length]), () => new FakeNode("div"), (ids) => calls.push(["csv", ids]));
   return { ...mod, calls, confirms, document };
 }
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -190,7 +265,9 @@ test("the menu shows each price and a total, and nothing runs until Run and a ye
   const host = new FakeNode("div");
   await m.openBlitz(host, [{ lead_id: "L1", property_id: "P1" }, { lead_id: "L2", property_id: "P2" }]);
   assert.match(txt(host), /Work these 2 leads/);
-  assert.match(txt(host), /AI calling/); assert.match(txt(host), /no AI calling provider/);
+  assert.match(txt(host), /AI calling/); assert.match(txt(host), /written permission for AI calls/);
+  assert.match(txt(host), /None of these owners has written permission for AI calls on file yet/);
+  assert.match(txt(host), /Not set up yet\./); assert.match(txt(host), /Set up your calling team/);
   const allBox = all(host).find((n) => n.tag === "label" && /\bAll\b/.test(txt(n)) && n.children[0].tag === "input").children[0];
   allBox.checked = true; allBox.onchange();
   assert.match(txt(host), /Total for 2 leads: about \$/);
@@ -228,4 +305,25 @@ test("first-time mailing asks for the return address before any mail is queued",
   cb.checked = true; cb.onchange();
   all(host).find((n) => n.tag === "button" && /^Run /.test(n.textContent)).onclick(); await flush();
   assert.deepEqual(m.calls, [["setup"]]);
+});
+
+test("on the owner's own account each line shows what BAP pays its vendors, never $0.00 (Dec 9 2026)", async () => {
+  const m = menu({ confirmAnswer: false, mode: "owner" });
+  const host = new FakeNode("div");
+  await m.openBlitz(host, [{ lead_id: "L1", property_id: "P1" }, { lead_id: "L2", property_id: "P2" }]);
+  const cb = all(host).find((n) => n.tag === "label" && n.children.some((c) => c.tag === "b" && c.textContent === "Letter")).children[0];
+  cb.checked = true; cb.onchange();
+  assert.match(txt(host), /BAP pays \$0\.83 each \(not charged to you\) · 2 of 2 = \$1\.65/);
+  assert.match(txt(host), /BAP's cost for 2 leads: about \$1\.65\. Nothing comes out of your credits\./);
+  assert.match(txt(host), /BAP pays \$0\.15 a minute/);
+  assert.doesNotMatch(txt(host), /\$0\.00 each/);
+});
+
+test("Record permission and calling team setup open from the menu; a set-up team shows where leads go", async () => {
+  const m = menu({ confirmAnswer: false, team: { email: "team@x.co", webhook_url: "https://hooks.zapier.com/a", team_name: "Callers" } });
+  const host = new FakeNode("div");
+  await m.openBlitz(host, [{ lead_id: "L1", property_id: "P1" }, { lead_id: "L2", property_id: "P2" }]);
+  assert.match(txt(host), /Goes to team@x\.co and your CRM \(hooks\.zapier\.com\)/);
+  all(host).find((n) => n.tag === "button" && n.attrs["data-blitz-perm"]).onclick();
+  assert.deepEqual(m.calls.at(-1), ["perm", 2]);
 });
