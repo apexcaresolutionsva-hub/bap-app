@@ -1454,7 +1454,7 @@ $("authResend").onclick = async () => {
   }
   $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
-$("signout").onclick = () => { shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); sb.auth.signOut(); };
+$("signout").onclick = () => { shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); if (ibLive) { try { sb.removeChannel(ibLive); } catch (e) {} ibLive = null; } sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Forgot your password."; return; }
@@ -3764,10 +3764,28 @@ async function ibBadge() {
   b.textContent = n > 99 ? "99+" : String(n); b.classList.toggle("hidden", n === 0);
   $("vInbox").setAttribute("aria-label", "Inbox" + (n ? ", " + n + " unread" : ""));
 }
+var ibLive = null, ibLiveWait = null;
 function ibStartPolling() {
   clearInterval(ibTimer);
   ibTimer = setInterval(() => { if (document.hidden) return; ibBadge(); if (!$("inbox").classList.contains("hidden")) loadInbox(true); }, 60000);
   ibBadge();
+  ibStartLive();
+}
+// Live inbox (Supabase Realtime, included in the Pro plan): a text or call that comes in shows up at once instead of
+// at the next 60-second check. Row-level security still decides which rows each member hears about. The 60-second
+// check above stays as the backup, so nothing is lost if the live connection drops.
+function ibStartLive() {
+  if (ibLive || !sb.channel) return;
+  try {
+    ibLive = sb.channel("inbox-live")
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "activities" }, (p) => {
+        const r = (p && p.new) || {};
+        if (r.direction !== "in" || (r.channel !== "sms" && r.channel !== "call")) return;
+        clearTimeout(ibLiveWait);               // a burst of rows refreshes once
+        ibLiveWait = setTimeout(() => { ibBadge(); if (!$("inbox").classList.contains("hidden")) loadInbox(true); }, 400);
+      })
+      .subscribe();
+  } catch (e) { ibLive = null; }
 }
 async function loadInbox(quiet) {
   const fb = $("ibFilters"); fb.textContent = "";
