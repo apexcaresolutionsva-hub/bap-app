@@ -281,6 +281,16 @@ select, input, textarea { max-width: 100%; box-sizing: border-box; }
 .cchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .cchip { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
 #heatBtn[aria-pressed="true"] { background: #16202b; color: #fff; }
+#layersBtn[aria-expanded="true"], #layersBtn.on { background: #16202b; color: #fff; }
+.layerpanel { position: absolute; top: 62px; right: 12px; z-index: 4; width: min(310px, calc(100% - 24px)); max-height: calc(100% - 150px); overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; box-shadow: 0 4px 14px rgba(10, 20, 35, .18); }
+.layerpanel .lp-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: 4px; }
+.layerpanel .lp-head button { border: 0; background: transparent; font-size: 18px; line-height: 1; padding: 4px 8px; cursor: pointer; color: var(--muted, #667); }
+.layerpanel label { display: grid; grid-template-columns: auto 22px 1fr; gap: 8px; align-items: start; padding: 6px 0; cursor: pointer; border-top: 1px solid var(--line); }
+.layerpanel label:first-of-type { border-top: 0; }
+.layerpanel input { margin-top: 3px; }
+.layerpanel .sw { width: 22px; height: 14px; margin-top: 3px; border-radius: 3px; display: inline-block; }
+.layerpanel .lp-foot { font-size: 12px; color: var(--muted, #667); margin-top: 6px; }
 .toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .count { font-size: 20px; font-weight: 700; }
 .count small { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 6px; }
@@ -397,6 +407,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .maptools select.mapbtn { width: auto; max-width: 130px; }
   .map-top .mapsearch-box { flex-basis: 100%; max-width: none; order: -1; }
   .map-hint { top: 118px; }
+  .layerpanel { top: 118px; left: 12px; right: 12px; width: auto; max-height: calc(100% - 200px); }
   .map-bottom { bottom: 12px; }
 }
 
@@ -524,6 +535,7 @@ tbody tr:last-child td { border-bottom: 0; }
         </select>
         <button class="mapbtn" id="drawBtn" type="button">Draw area</button>
         <button class="mapbtn" id="heatBtn" type="button" aria-pressed="false">Heat map</button>
+        <button class="mapbtn" id="layersBtn" type="button" aria-expanded="false" aria-controls="layerPanel" title="Water, flood zones, power lines, pipelines, aerial photos and last sale on lots">Land layers</button>
         <button class="mapbtn" id="natBtn" type="button" title="Pre-foreclosure, auction, probate and more for any US area">Nationwide leads</button>
         <button class="mapbtn" id="guideBtn" type="button" aria-label="How BAP works">? Guide</button>
         </div>
@@ -531,6 +543,7 @@ tbody tr:last-child td { border-bottom: 0; }
       <div class="mapnote-empty hidden" id="mapEmpty" role="status"></div>
       <div class="map-hint hidden" id="drawHint">Tap the map to outline an area. <button class="primary small" id="drawDone" type="button">Finish</button></div>
       <div class="map-legend" id="mapLegend" aria-label="Lead type colors"></div>
+      <div class="layerpanel hidden" id="layerPanel" role="dialog" aria-label="Land layers"></div>
       <div class="map-bottom">
         <span id="mapCount" role="status">Loading map…</span>
         <button class="primary small" id="listBtn" type="button" disabled>Show list</button>
@@ -2202,6 +2215,10 @@ function initMap() {
     leadMap.addSource("lots", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     leadMap.addLayer({ id: "lot-lines", type: "line", source: "lots", minzoom: LOT_LINES_ZOOM,
       paint: { "line-color": "#e8590c", "line-width": ["interpolate", ["linear"], ["zoom"], 16, 0.7, 19, 1.6], "line-opacity": 0.85 } });
+    // last sale on each lot (price and how long ago), where the county or state parcel map publishes it
+    leadMap.addLayer({ id: "lot-sale", type: "symbol", source: "lots", minzoom: LOT_LINES_ZOOM, filter: ["has", "sl"],
+      layout: { visibility: landOn("sale") ? "visible" : "none", "text-field": ["get", "sl"], "text-size": 11, "text-font": ["Noto Sans Bold"], "text-max-width": 7 },
+      paint: { "text-color": "#7a2e0e", "text-halo-color": "#fff", "text-halo-width": 1.6 } });
     leadMap.addSource("leads", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     leadMap.addLayer({ id: "clusters", type: "circle", source: "leads", filter: ["==", ["get", "t"], "c"],
       paint: { "circle-color": ["get", "col"], "circle-opacity": 0.85, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
@@ -2229,6 +2246,7 @@ function initMap() {
       leadMap.on("mouseleave", id, () => { leadMap.getCanvas().style.cursor = ""; });
     }
     initDrawLayers();
+    initLand();
     leadMap.on("click", "clusters", (e) => drawing || leadMap.easeTo({ center: e.features[0].geometry.coordinates, zoom: leadMap.getZoom() + 2 }));
     leadMap.on("click", "groups", (e) => {
       if (drawing) return;
@@ -2267,6 +2285,7 @@ function openGuide() {
   const g = [["Map pins and colors", "Each pin is a property with a public distress signal. The color is the lead type (see the legend). Tap a pin for a card, then Open for the full lead."],
     ["Hollow rings and county counts", "A hollow ring is a lead BAP has placed at its zip code or city because the exact address hasn't been matched yet. A white circle with a ~ count is leads BAP can only place in their county; tap it to see them in the list. They all count in filters and the list, and move to an exact pin once matched."],
     ["No filing yet", "Leads with no public filing (no foreclosure, tax, code or probate record), only owner signals such as absentee, out-of-state, senior or company-owned. Pick it under lead type to see just these."],
+    ["Land layers", "Turn on water, FEMA flood zones, power lines, pipelines, aerial photos and the last sale on each lot, anywhere in the US. Flood zones show once zoomed in to a few streets; power lines and pipelines once zoomed in to about a county; last sale shows on the lot lines when zoomed in close, where the county or state map publishes it (states that keep sale prices private show the date only). Each property card links to the official FEMA flood map and the federal pipeline map."],
     ["Heat map", "Switches pins to a heat layer: brighter areas have more distressed properties. Use it to pick neighborhoods, then switch back to pins to open leads."],
     ["Filters", "Pick a county, lead type, owner signals, auction date, price and minimum score, then tap Show results. With a county picked, Show list searches the whole county, not just the map view."],
     ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you tick several types at once too."],
@@ -2684,6 +2703,7 @@ async function showPointCard(lat, lng, tapped) {
   box.append(el("div", { class: "row2", style: "margin-top:6px" },
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.google.com/maps/search/?api=1&query=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Google Maps" })));
+  box.append(landLinks(lat + "," + lng));
   if (!tapped) box.append(el("div", { class: "sub", style: "margin-top:6px", text: "Tip: you can also tap any house on the map." }));
   $("mapCount").textContent = "";
   if (d4dPopup) d4dPopup.remove();
@@ -2822,7 +2842,7 @@ async function showAddressCard(q, known, deal) {
     el("a", { href: zillowUrl({ line: a.label || q, lat: a.lat, lng: a.lng }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.redfin.com/search#query=" + encodeURIComponent(a.label || q), target: "_blank", rel: "noopener", text: "Redfin" }));
-  box.append(links);
+  box.append(links, landLinks(a.label || q));
   const msg = el("div", { class: "sub", role: "status" });
   if (hit) {
     const open = el("button", { class: "primary small", type: "button", text: "Open lead" });
@@ -2950,7 +2970,11 @@ async function loadLotLines() {
     const [w, s, e, n] = box;
     const r = await fetch(SUPABASE_URL + "/functions/v1/parcel-lines?w=" + w + "&s=" + s + "&e=" + e + "&n=" + n, { signal: lotAbort.signal });
     const fc = await r.json();
-    if (fc && fc.type === "FeatureCollection") { leadMap.getSource("lots").setData(fc); lotKey = key; }
+    if (fc && fc.type === "FeatureCollection") {
+      const now = new Date();
+      for (const f of fc.features || []) { const p = f.properties || {}; const sl = saleLabel(p.p, p.d, now); if (sl) p.sl = sl; f.properties = p; }
+      leadMap.getSource("lots").setData(fc); lotKey = key;
+    }
   } catch (e) { /* no lines this time; the next move tries again */ }
 }
 function initDrawLayers() {
@@ -2999,6 +3023,149 @@ $("heatBtn").onclick = () => {
   for (const id of ["clusters", "cluster-count"]) leadMap.setLayoutProperty(id, "visibility", heatOn ? "none" : "visible");
   $("heatBtn").setAttribute("aria-pressed", String(heatOn)); $("heatBtn").textContent = heatOn ? "Pins" : "Heat map";
 };
+
+/* ---------- land layers (Dec 9 2026): free public map layers over the lead map, anywhere in the US ----------
+   Aerial photos and water (USGS National Map), flood zones (FEMA), power lines (HIFLD) and pipelines (EIA), plus the last
+   sale on each lot from the county or state parcel map. Picture layers load straight from the agency; if a browser can't
+   load them, the map-layer function relays the same tiles. Power lines and pipelines come through map-layer as lines. */
+const LAND = {
+  sale: { label: "Last sale on lots", color: "#7a2e0e", help: "Price and how long ago, on the lot lines when zoomed in close, where the county or state map publishes it. States that keep sale prices private show the date only." },
+  water: { label: "Water", color: "#4dabf7", kind: "raster", minzoom: 0, maxzoom: 16, credit: "USGS",
+    tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSHydroCached/MapServer/tile/{z}/{y}/{x}", help: "Streams, rivers, ponds and lakes." },
+  flood: { label: "Flood zones", color: "rgba(34,139,230,.45)", kind: "raster", minzoom: 12, maxzoom: 19, opacity: 0.75, credit: "FEMA",
+    tiles: "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/export?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&dpi=96&format=png32&transparent=true&layers=show:28&f=image",
+    help: "FEMA flood hazard areas. Zoom in to a few streets to see them." },
+  power: { label: "Power lines", color: "#0bb4d8", kind: "lines", minzoom: 9, credit: "HIFLD", help: "Transmission lines, 69 kV and up, with their voltage. Zoom in to about a county." },
+  pipes: { label: "Pipelines", color: "#e03131", kind: "lines", minzoom: 9, credit: "EIA", help: "Major gas and oil pipelines, approximate routes. Zoom in to about a county." },
+  sat: { label: "Aerial photos", color: "#5c7a3a", kind: "raster", minzoom: 0, maxzoom: 16, credit: "USGS",
+    tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", help: "Satellite-style photos under the map." },
+};
+const PIPE_COLORS = ["match", ["get", "k"], "gas", "#e03131", "crude", "#8d5524", "products", "#f08c00", "#ae3ec9"];
+let landSet = (() => { try { const v = JSON.parse(localStorage.getItem("bapLand") || "null"); if (Array.isArray(v)) return new Set(v); } catch (e) { /* ignore */ } return new Set(["sale"]); })();
+const landProxied = new Set(), landKeys = {}, landAbort = {};
+let landTimer = null;
+function landOn(k) { return landSet.has(k); }
+// "$149.3K · 13 yrs ago", or "Sold 13 yrs ago" where the map gives the date but no price
+function saleLabel(p, d, now) {
+  if (!d || typeof d !== "string") return "";
+  const m = d.match(/^(\d{4})(?:-(\d{2}))?/); if (!m) return "";
+  const y = +m[1], mo = m[2] ? +m[2] : 0;
+  let when;
+  if (!mo) when = String(y);
+  else {
+    const months = (now.getFullYear() - y) * 12 + (now.getMonth() + 1 - mo);
+    if (months < 0) return "";
+    when = months < 1 ? "this month" : months < 12 ? months + " mo ago" : (Math.floor(months / 12) === 1 ? "1 yr ago" : Math.floor(months / 12) + " yrs ago");
+  }
+  const n = Number(p);
+  if (!p || !Number.isFinite(n) || n <= 0) return "Sold " + when;
+  const price = n >= 1e6 ? "$" + (+(n / 1e6).toFixed(2)) + "M" : n >= 1000 ? "$" + (+(n / 1000).toFixed(1)) + "K" : "$" + Math.round(n);
+  return price + " · " + when;
+}
+// the box to ask for power lines and pipelines: snapped to a grid so small pans reuse the last answer, and at most
+// about 6 by 4 degrees (what the server takes), keeping the middle of the view
+function landBox(b, z) {
+  const g = z >= 12 ? 0.05 : z >= 10.5 ? 0.25 : 1;
+  let w = Math.floor(b.getWest() / g) * g, s = Math.floor(b.getSouth() / g) * g, e = Math.ceil(b.getEast() / g) * g, n = Math.ceil(b.getNorth() / g) * g;
+  if (e - w > 5.9) { const c = Math.round((w + e) / 2 / g) * g; w = c - 2.9; e = c + 2.9; }
+  if (n - s > 3.9) { const c = Math.round((s + n) / 2 / g) * g; s = c - 1.9; n = c + 1.9; }
+  w = Math.max(w, -180); e = Math.min(e, 180); s = Math.max(s, -85); n = Math.min(n, 85);
+  return [w, s, e, n].map((x) => +x.toFixed(2));
+}
+function landProxy(k) { return SUPABASE_URL + "/functions/v1/map-layer?l=" + k + "&z={z}&x={x}&y={y}"; }
+function landBefore(k) {
+  // aerial photos at the bottom, then flood zones, then water, all under the street names; lines under the lot lines
+  if (LAND[k].kind === "lines") return "lot-lines";
+  const order = ["sat", "flood", "water"], above = order.slice(order.indexOf(k) + 1).map((x) => "land-" + x).find((x) => leadMap.getLayer(x));
+  if (above) return above;
+  const sym = (leadMap.getStyle().layers || []).find((l) => l.type === "symbol");
+  return sym ? sym.id : "lot-lines";
+}
+function addLandLayer(k) {
+  const L = LAND[k], id = "land-" + k;
+  if (!L.kind || leadMap.getLayer(id)) return;
+  if (L.kind === "raster") {
+    leadMap.addSource(id, { type: "raster", tiles: [landProxied.has(k) ? landProxy(k) : L.tiles], tileSize: 256, maxzoom: L.maxzoom, attribution: L.credit });
+    leadMap.addLayer({ id, type: "raster", source: id, minzoom: L.minzoom, paint: { "raster-opacity": L.opacity || 1 } }, landBefore(k));
+    return;
+  }
+  leadMap.addSource(id, { type: "geojson", data: { type: "FeatureCollection", features: [] }, attribution: L.credit });
+  const before = landBefore(k);
+  leadMap.addLayer({ id, type: "line", source: id, minzoom: L.minzoom,
+    paint: { "line-color": k === "power" ? L.color : PIPE_COLORS, "line-dasharray": k === "power" ? [3, 2] : [4, 2],
+      "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1.2, 16, 2.8], "line-opacity": 0.9 } }, before);
+  leadMap.addLayer({ id: id + "-label", type: "symbol", source: id, minzoom: 12,
+    layout: { "symbol-placement": "line", "text-size": 11, "text-font": ["Noto Sans Bold"],
+      "text-field": k === "power" ? ["case", ["has", "v"], ["concat", ["to-string", ["get", "v"]], " kV"], ""] : ["coalesce", ["get", "o"], ""] },
+    paint: { "text-color": k === "power" ? "#0b7285" : "#a61e4d", "text-halo-color": "#fff", "text-halo-width": 1.6 } }, before);
+}
+function setLandVisible(k, on) {
+  if (k === "sale") { if (leadMap.getLayer("lot-sale")) leadMap.setLayoutProperty("lot-sale", "visibility", on ? "visible" : "none"); return; }
+  if (on) addLandLayer(k);
+  for (const id of ["land-" + k, "land-" + k + "-label"]) if (leadMap.getLayer(id)) leadMap.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+  if (on && LAND[k].kind === "lines") { landKeys[k] = ""; loadLandLines(); }
+}
+async function loadLandLines() {
+  if (!leadMap) return;
+  const z = leadMap.getZoom();
+  for (const k of ["power", "pipes"]) {
+    if (!landOn(k) || z < LAND[k].minzoom || !leadMap.getSource("land-" + k)) continue;
+    const box = landBox(leadMap.getBounds(), z), key = box.join(",");
+    if (key === landKeys[k]) continue;
+    if (landAbort[k]) landAbort[k].abort();
+    landAbort[k] = new AbortController();
+    try {
+      const [w, s, e, n] = box;
+      const r = await fetch(SUPABASE_URL + "/functions/v1/map-layer?l=" + k + "&w=" + w + "&s=" + s + "&e=" + e + "&n=" + n, { signal: landAbort[k].signal });
+      const fc = await r.json();
+      if (fc && fc.type === "FeatureCollection" && leadMap.getSource("land-" + k)) { leadMap.getSource("land-" + k).setData(fc); landKeys[k] = key; }
+    } catch (x) { /* no lines this time; the next move tries again */ }
+  }
+}
+function saveLand() { try { localStorage.setItem("bapLand", JSON.stringify([...landSet])); } catch (e) { /* ignore */ } }
+function initLand() {
+  for (const k of Object.keys(LAND)) if (k !== "sale" && landOn(k)) setLandVisible(k, true);
+  leadMap.on("moveend", () => { clearTimeout(landTimer); landTimer = setTimeout(loadLandLines, 300); });
+  // a picture layer the browser couldn't load from the agency (blocked or no cross-site access): load the same tiles through BAP
+  leadMap.on("error", (e) => {
+    const id = e && e.sourceId, k = id && id.startsWith("land-") ? id.slice(5) : "";
+    if (!k || !LAND[k] || LAND[k].kind !== "raster" || landProxied.has(k)) return;
+    const st = e.error && e.error.status;
+    if (st && st !== 0 && st !== 403) return;          // a missing tile, not a blocked layer
+    landProxied.add(k);
+    const vis = landOn(k);
+    if (leadMap.getLayer(id)) leadMap.removeLayer(id);
+    if (leadMap.getSource(id)) leadMap.removeSource(id);
+    if (vis) addLandLayer(k);
+  });
+  setLandBtn();
+}
+function setLandBtn() { $("layersBtn").classList.toggle("on", [...landSet].some((k) => k !== "sale")); }
+function landLinks(where) {
+  return el("div", { class: "row2", style: "margin-top:6px" },
+    el("a", { href: "https://msc.fema.gov/portal/search?AddressQuery=" + encodeURIComponent(where), target: "_blank", rel: "noopener", text: "FEMA flood map" }),
+    el("a", { href: "https://www.npms.phmsa.dot.gov/", target: "_blank", rel: "noopener", text: "Pipeline map" }));
+}
+function openLand() {
+  const box = $("layerPanel");
+  if (!box.classList.contains("hidden")) { closeLand(); return; }
+  box.textContent = "";
+  const x = el("button", { type: "button", "aria-label": "Close land layers", text: "×" }); x.onclick = closeLand;
+  box.append(el("div", { class: "lp-head" }, el("span", { text: "Land layers" }), x));
+  for (const [k, L] of Object.entries(LAND)) {
+    const cb = el("input", { type: "checkbox" }); cb.checked = landOn(k);
+    cb.onchange = () => { if (cb.checked) landSet.add(k); else landSet.delete(k); saveLand(); setLandBtn(); if (mapReady) setLandVisible(k, cb.checked); };
+    const sw = el("span", { class: "sw", style: k === "power" ? "background:repeating-linear-gradient(90deg," + L.color + " 0 6px,transparent 6px 10px);height:4px;margin-top:8px"
+      : k === "pipes" ? "background:repeating-linear-gradient(90deg," + L.color + " 0 7px,transparent 7px 10px);height:4px;margin-top:8px"
+      : k === "sale" ? "background:none;color:" + L.color + ";font-size:10px;font-weight:700;line-height:14px" : "background:" + L.color });
+    if (k === "sale") sw.textContent = "$K";
+    box.append(el("label", {}, cb, sw, el("span", {}, el("b", { text: L.label }), el("span", { class: "help", text: L.help }))));
+  }
+  box.append(el("div", { class: "lp-foot", text: "Free public maps from USGS, FEMA, HIFLD and EIA, for the whole US. Power line and pipeline routes are approximate: call 811 before anyone digs. Each property card links to the official FEMA flood map and the federal pipeline map." }));
+  box.classList.remove("hidden"); $("layersBtn").setAttribute("aria-expanded", "true");
+}
+function closeLand() { $("layerPanel").classList.add("hidden"); $("layersBtn").setAttribute("aria-expanded", "false"); }
+$("layersBtn").onclick = openLand;
 
 /* ---------- search ---------- */
 let NEAREST_OK = true;   // server sorts by distance once lead_search takes p_cx/p_cy (migration 075); else falls back to score
