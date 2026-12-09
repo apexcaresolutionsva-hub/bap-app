@@ -4888,6 +4888,42 @@ async function outreachPanel() {
   }
   host.append(tw);
 }
+// Dec 9 2026: every message that sends the member to Account > Calling and texting gets a link straight there ("That should be
+// clickable"). The words often come from the server (RPC errors, crm-dial reasons), so one watcher covers every screen that shows them.
+const ACCT_OUTREACH_RE = /accept the calling and texting terms|Account, Calling and texting/i;
+function openOutreachSettings() {
+  setView("acct");
+  let tries = 0;
+  const t = setInterval(() => {
+    const p = $("acctOutreach");
+    if ((p && !p.classList.contains("hidden")) || ++tries > 40) { clearInterval(t); if (p && p.scrollIntoView) p.scrollIntoView({ behavior: "smooth", block: "start" }); }
+  }, 150);
+}
+// adds the link to one message line (an element holding only text); returns true when it did
+function acctOutreachLink(node) {
+  if (!node || node.nodeType !== 1 || (node.children && node.children.length)) return false;
+  if (!ACCT_OUTREACH_RE.test(node.textContent || "")) return false;
+  if (node.closest && node.closest("#acct")) return false;   // already on the Account page
+  const a = el("button", { class: "link", type: "button", "data-acct-outreach": "1", text: "Open Calling and texting" });
+  a.onclick = (e) => { if (e && e.preventDefault) e.preventDefault(); openOutreachSettings(); };
+  node.append(" ", a);
+  return true;
+}
+function acctOutreachScan(root) {
+  if (!root || root.nodeType !== 1 || !ACCT_OUTREACH_RE.test(root.textContent || "")) return;
+  if (acctOutreachLink(root)) return;
+  if (root.querySelectorAll) for (const d of root.querySelectorAll("p,span,div,li,small,b,strong")) acctOutreachLink(d);
+}
+if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && document.body) {
+  new MutationObserver((ms) => {
+    for (const m of ms) {
+      if (m.type === "characterData") { acctOutreachLink(m.target.parentNode); continue; }
+      acctOutreachLink(m.target);
+      for (const n of m.addedNodes) acctOutreachScan(n);
+    }
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  acctOutreachScan(document.body);
+}
 // 10DLC: carriers must approve each member's texting campaign (brand + campaign) before real texts go out
 function a2pBox(st) {
   const b = el("div", { style: "margin-top:10px" });
