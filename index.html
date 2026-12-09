@@ -654,6 +654,12 @@ tbody tr:last-child td { border-bottom: 0; }
   <p class="sub" style="margin-top:-6px">Properties actually for sale: homes and lots from city and county land banks, city and county surplus property, HUD homes (FHA foreclosures, check the price and bid deadline on HUD Home Store), deals wholesalers share with BAP buyers, and contracts BAP members are assigning. Public lists update daily, and a house listed in two places shows once.</p>
   <div id="mPending"></div>
   <div id="mForm" class="panel hidden" style="margin-bottom:12px"></div>
+  <p class="sub hidden" id="mBankSites">More bank-owned homes are on these sites, but their terms don't let BAP copy their listings, so search them directly:
+    <a href="https://homepath.fanniemae.com/" target="_blank" rel="noopener">HomePath (Fannie Mae)</a> ·
+    <a href="https://www.homesteps.com/" target="_blank" rel="noopener">HomeSteps (Freddie Mac)</a> ·
+    <a href="https://www.auction.com/" target="_blank" rel="noopener">Auction.com</a> ·
+    <a href="https://www.xome.com/" target="_blank" rel="noopener">Xome</a> ·
+    <a href="https://www.hubzu.com/" target="_blank" rel="noopener">Hubzu</a></p>
   <div id="mList" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))"></div>
   <p class="sub hidden" id="mEmpty">No deals for this area yet.</p>
 </section>
@@ -3289,6 +3295,7 @@ async function loadMarket() {
     (data.length >= MKT_LIMIT && nSale + nAuc > data.length ? " · showing the newest " + data.length.toLocaleString("en-US") + ($("mState").value ? "" : ", pick a state to narrow") : "");
   data.sort((x, y) => (x.source_kind === "tax_auction") - (y.source_kind === "tax_auction"));
   $("mEmpty").classList.toggle("hidden", data.length > 0);
+  $("mBankSites").classList.toggle("hidden", $("mKind").value !== "bank_owned");
   for (const d of data) {
     const where = [d.address, d.city, d.state].filter(Boolean).join(", ") + (d.zip ? " " + d.zip : "");
     const facts = [d.price != null ? "Asking " + mktMoney(d.price) : "", d.arv != null ? "ARV " + mktMoney(d.arv) : "",

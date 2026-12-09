@@ -73,3 +73,8 @@ test("bank-owned has its own label and its own link text", () => {
   assert.match(html, /d\.source_kind === "bank_owned" \? "Price and bids"/);
   assert.match(html, /<select id="mKind">/);
 });
+
+test("bank-owned view points to the sites BAP can't copy from", () => {
+  for (const u of ["homepath.fanniemae.com", "homesteps.com", "auction.com", "xome.com", "hubzu.com"]) assert.ok(html.includes("https://" + (u.includes(".") && !u.startsWith("homepath") ? "www." : "") + u + "/"), u);
+  assert.match(html, /\$\("mBankSites"\)\.classList\.toggle\("hidden", \$\("mKind"\)\.value !== "bank_owned"\)/);
+});
