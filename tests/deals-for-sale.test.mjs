@@ -50,3 +50,26 @@ test("the page asks for the summary and says when it shows only the newest cards
   assert.match(load, /showing the newest/);
   assert.match(load, /\.limit\(MKT_LIMIT\)/);
 });
+
+// Bank-owned homes (Dec 2026): HUD's FHA foreclosures come in nationwide as source_kind bank_owned,
+// and a Source filter narrows the list and the counts to one kind of seller.
+const mktCountsK = new Function(slice("const MKT_KINDS", "\n}\n") + "\n}\nreturn mktCounts;")();
+const SUM2 = [...SUM, { state: "AL", source_kind: "bank_owned", property_type: "home", n: 44 }, { state: "TX", source_kind: "bank_owned", property_type: "home", n: 57 }];
+
+test("Source filter: bank-owned counts only HUD homes, and lists only their states", () => {
+  const c = mktCountsK(SUM2, "home", "", "bank_owned");
+  assert.deepEqual(c.states, [["AL", 44], ["TX", 57]]);
+  assert.equal(c.sale, 101);
+  assert.equal(c.auc, 0);
+});
+
+test("Source filter: city and county owned groups both", () => {
+  const c = mktCountsK(SUM2, "", "", "gov");
+  assert.equal(c.sale, 160);
+});
+
+test("bank-owned has its own label and its own link text", () => {
+  assert.match(html, /bank_owned: "Bank-owned \(HUD\)"/);
+  assert.match(html, /d\.source_kind === "bank_owned" \? "Price and bids"/);
+  assert.match(html, /<select id="mKind">/);
+});

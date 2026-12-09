@@ -648,9 +648,10 @@ tbody tr:last-child td { border-bottom: 0; }
 <section class="pipe hidden" id="mkt" aria-label="Deals for sale">
   <div class="toolbar"><span class="count" id="mCount">Deals for sale</span><span class="spacer"></span>
     <label for="mType" class="sub">Type</label> <select id="mType"><option value="home">Homes</option><option value="land">Vacant land</option><option value="commercial">Commercial</option><option value="">All types</option></select>
+    <label for="mKind" class="sub">Source</label> <select id="mKind"><option value="">All sources</option><option value="land_bank">Land banks</option><option value="gov">City and county owned</option><option value="bank_owned">Bank-owned (HUD)</option><option value="tax_auction">Tax-sale auctions</option><option value="private">Wholesalers and members</option></select>
     <label for="mState" class="sub">State</label> <select id="mState"><option value="">All states</option></select>
     <button class="primary small" id="mPostBtn" type="button">Post a deal</button></div>
-  <p class="sub" style="margin-top:-6px">Properties actually for sale: homes and lots from city and county land banks, city and county surplus property, deals wholesalers share with BAP buyers, and contracts BAP members are assigning. Public lists update daily, and a house listed in two places shows once.</p>
+  <p class="sub" style="margin-top:-6px">Properties actually for sale: homes and lots from city and county land banks, city and county surplus property, HUD homes (FHA foreclosures, check the price and bid deadline on HUD Home Store), deals wholesalers share with BAP buyers, and contracts BAP members are assigning. Public lists update daily, and a house listed in two places shows once.</p>
   <div id="mPending"></div>
   <div id="mForm" class="panel hidden" style="margin-bottom:12px"></div>
   <div id="mList" style="display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))"></div>
@@ -3243,13 +3244,15 @@ $("vDeals").onclick = () => setView("deals");
 $("vMkt").onclick = () => setView("mkt");
 
 /* ---------- Deals tab: properties for sale (land banks, opted-in wholesalers, member contracts) ---------- */
-const MKT_BADGE = { land_bank: "Land bank", county_owned: "County owned", city_owned: "City owned", tax_auction: "Tax-sale auction", wholesaler: "Wholesaler", member: "BAP member" };
+const MKT_BADGE = { land_bank: "Land bank", county_owned: "County owned", city_owned: "City owned", tax_auction: "Tax-sale auction", wholesaler: "Wholesaler", member: "BAP member", bank_owned: "Bank-owned (HUD)" };
 // True counts from market_deal_summary() rows ({ state, source_kind, property_type, n }) for one type (or all):
 // states with their counts for the dropdown, and deals for sale vs going to tax-sale auction in the chosen state.
-function mktCounts(rows, type, state) {
+const MKT_KINDS = { land_bank: ["land_bank"], gov: ["city_owned", "county_owned"], bank_owned: ["bank_owned"], tax_auction: ["tax_auction"], private: ["wholesaler", "member"] };
+function mktCounts(rows, type, state, kind) {
   const byState = new Map(); let sale = 0, auc = 0;
   for (const r of rows || []) {
     if (type && r.property_type !== type) continue;
+    if (kind && !MKT_KINDS[kind].includes(r.source_kind)) continue;
     if (r.state) byState.set(r.state, (byState.get(r.state) || 0) + Number(r.n));
     if (state && r.state !== state) continue;
     if (r.source_kind === "tax_auction") auc += Number(r.n); else sale += Number(r.n);
@@ -3265,11 +3268,12 @@ async function loadMarket() {
     .eq("status", "active").order("listing_date", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false }).limit(MKT_LIMIT);
   if ($("mState").value) q = q.eq("state", $("mState").value);
   if ($("mType").value) q = q.eq("property_type", $("mType").value);
+  if ($("mKind").value) q = q.in("source_kind", MKT_KINDS[$("mKind").value]);
   const [{ data, error }, sum] = await Promise.all([q, sb.rpc("market_deal_summary").then((r) => r, (e) => ({ error: e }))]);
   const box = $("mList"); box.textContent = "";
   if (error) { $("mCount").textContent = "Couldn't load deals"; return; }
   // true counts; if the summary can't be read (or doesn't exist yet), count what loaded
-  const c = !sum.error && Array.isArray(sum.data) ? mktCounts(sum.data, $("mType").value, $("mState").value) : null;
+  const c = !sum.error && Array.isArray(sum.data) ? mktCounts(sum.data, $("mType").value, $("mState").value, $("mKind").value) : null;
   if (!mktStatesLoaded) {
     const keep = $("mState").value; $("mState").length = 1;
     const states = c ? c.states : [...new Set(data.map((d) => d.state).filter(Boolean))].sort().map((st) => [st, null]);
@@ -3307,7 +3311,7 @@ async function loadMarket() {
     row.append(open);
     row.append(el("a", { href: d.lat ? `https://www.google.com/maps/search/?api=1&query=${d.lat},${d.lng}` : `https://www.google.com/maps/search/?api=1&query=${gq}`, target: "_blank", rel: "noopener", text: "Map" }));
     if (d.lat) row.append(el("a", { href: `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${d.lat},${d.lng}`, target: "_blank", rel: "noopener", text: "Street View" }));
-    if (d.url) row.append(el("a", { href: d.url, target: "_blank", rel: "noopener", text: d.source_kind === "land_bank" || d.source_kind === "city_owned" ? "How to buy" : "View listing" }));
+    if (d.url) row.append(el("a", { href: d.url, target: "_blank", rel: "noopener", text: d.source_kind === "land_bank" || d.source_kind === "city_owned" ? "How to buy" : d.source_kind === "bank_owned" ? "Price and bids" : "View listing" }));
     if (d.contact_email) row.append(el("a", { href: "mailto:" + d.contact_email + "?subject=" + encodeURIComponent("Your deal at " + where + " (via BAP)"), text: "Email" }));
     if (d.contact_phone) row.append(el("a", { href: "tel:" + d.contact_phone.replace(/[^0-9+]/g, ""), text: "Call" }));
     card.append(row);
@@ -3317,6 +3321,7 @@ async function loadMarket() {
 }
 $("mState").onchange = () => loadMarket();
 $("mType").onchange = () => { mktStatesLoaded = false; loadMarket(); };
+$("mKind").onchange = () => { mktStatesLoaded = false; loadMarket(); };
 async function loadPendingDeals() {
   const box = $("mPending"); box.textContent = "";
   const { data, error } = await sb.rpc("pending_deals");
