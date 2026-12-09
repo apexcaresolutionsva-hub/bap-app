@@ -310,6 +310,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.unsafe_structure { background: var(--sale-bg); color: var(--sale); }
 .chip.stacked { background: #ede9fe; color: #5b21b6; }
 .chip.land_purchase { background: #dcfce7; color: #15803d; }
+.chip.bank_owned { background: var(--sale-bg); color: var(--sale); }
+.chip.land_bank { background: #ecfccb; color: #3f6212; }
 .countdown { font-weight: 700; color: var(--sale); white-space: nowrap; }
 .countdown.later { color: var(--ink); font-weight: 600; }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 12px; }
@@ -1218,10 +1220,12 @@ document.getElementById("authTitle")?.before(BAPInstall.button());
 })();
 
 const KINDS = {
-  pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale", tax_delinquent: "Tax delinquent",
+  pre_foreclosure: "Pre-foreclosure", foreclosure_sale: "Foreclosure sale",
+  bank_owned: "Bank-owned foreclosure for sale (HUD)", tax_delinquent: "Tax delinquent",
   tax_sale: "Tax sale", tax_lien: "Tax lien", code_violation: "Code violations", probate: "Probate", vacant: "Vacant",
   unsafe_structure: "Unsafe / condemned building",
   land_purchase: "Recent land buyer",
+  land_bank: "Land bank lots and houses for sale",
   other: "Unregistered rental", obituary_no_probate: "Owner deceased",
   owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
@@ -2043,7 +2047,7 @@ async function renderPublicDeal(slug) {
 
 /* ---------- map-first leads (PropStream / Zillow pattern) ---------- */
 const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", tax_delinquent: "#e07b00", tax_sale: "#7b3fbf", tax_lien: "#be185d",
-  code_violation: "#2a78d6", unsafe_structure: "#9a3412", land_purchase: "#15803d", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
+  code_violation: "#2a78d6", unsafe_structure: "#9a3412", land_purchase: "#15803d", bank_owned: "#b91c1c", land_bank: "#4d7c0f", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
 const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
@@ -3177,18 +3181,21 @@ async function openDetail(id) {
     const dl = el("dl");
     const row = (k, v) => { if (v != null && v !== "" && v !== false) dl.append(el("dt", { text: k }), el("dd", { text: String(v) })); };
     row("Status", e.status === "active" ? "Active" : "Resolved");
-    row(e.kind === "tax_lien" ? "Lien sale date" : "Auction date", e.sale_date); row("Filed / last seen", e.event_date);
-    const amountLabel = { tax_delinquent: "Total owed", tax_sale: "Minimum bid", tax_lien: "Lien amount" }[e.kind] || "Original loan";
+    const listed = e.kind === "bank_owned" || e.kind === "land_bank";   // for-sale listings copied from the Deals for sale feeds
+    row(e.kind === "tax_lien" ? "Lien sale date" : "Auction date", e.sale_date);
+    row(e.kind === "bank_owned" ? "Taken back by HUD" : listed ? "Listed / last seen" : "Filed / last seen", e.event_date);
+    const amountLabel = { tax_delinquent: "Total owed", tax_sale: "Minimum bid", tax_lien: "Lien amount", bank_owned: "Asking price", land_bank: "Asking price" }[e.kind] || "Original loan";
     row(amountLabel, e.amount != null ? money(e.amount) : null);
     if (f.stage) row("Stage", { scheduled: "On the next auction list", future: "Judgment entered, auction not scheduled yet",
       struck_off: "Didn't sell at auction; county resale" }[f.stage] || f.stage);
     if (f.market_value) row("Market value (tax firm)", money(f.market_value));
-    row("Owner on record", title(e.owner_name)); row("Case / document", e.case_number);
+    row("Owner on record", title(e.owner_name)); row(e.kind === "bank_owned" ? "HUD case #" : "Case / document", e.case_number);
     if (f.years) row("Tax years owed", f.years.join(", "));
     if (f.suit) row("County lawsuit", f.cause_no || "Yes"); if (f.bankruptcy) row("Bankruptcy", "On file");
     if (f.payment_agreement) row("Payment plan", "Yes");
     if (f.complaints) row("Complaints (12 mo)", f.complaints + (f.confirmed_violation === false ? " (unconfirmed)" : ""));
     if (f.lender) row("Lender", f.lender);
+    if (listed) { row("Listing", f.listing); row("Parcel", f.parcel); row("Land bank notes", f.details); }
     if (f.verify) row("Note", f.verify);
     row("Source", e.source);
     const ev = el("div", { class: "event" }, el("h3", { text: KINDS[e.kind] || e.kind }), dl);
@@ -3199,7 +3206,13 @@ async function openDetail(id) {
     if (e.kind === "tax_lien") ev.append(el("p", { class: "note", text: "A tax lien sale sells the unpaid tax, not the house. "
       + "The buyer is repaid with the interest or penalty the state sets when the owner pays, and can move to take the home only if it's never paid. "
       + "Check the county's rules before you bid." }));
-    if (e.doc_url) ev.append(el("p", { class: "note" }, el("a", { href: e.doc_url, target: "_blank", rel: "noopener", text: "Open the county notice" }),
+    if (e.kind === "bank_owned") ev.append(el("p", { class: "note", text: "HUD took this home back after an FHA loan foreclosure and sells it on HUD Home Store. "
+      + "HUD's open data list can run behind, so check that it's still listed and see the price and bid deadline there. Owner-occupant buyers get first pick for a set period." }));
+    if (e.kind === "land_bank") ev.append(el("p", { class: "note", text: "The local land bank owns this property and sells it, often cheaply, to buyers with a plan to build, fix up or maintain it. "
+      + "Each land bank has its own application and rules, so check its site before you make an offer." }));
+    if (e.doc_url && listed) ev.append(el("p", { class: "note" }, el("a", { href: e.doc_url, target: "_blank", rel: "noopener", text: e.kind === "bank_owned" ? "Open HUD Home Store" : "Open the land bank's site" }),
+      e.kind === "bank_owned" && e.case_number ? " (search case # " + e.case_number + ")" : ""));
+    else if (e.doc_url) ev.append(el("p", { class: "note" }, el("a", { href: e.doc_url, target: "_blank", rel: "noopener", text: "Open the county notice" }),
       " (links can expire; search the case number on the county site if it does)"));
     box.append(ev);
   }
