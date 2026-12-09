@@ -24,7 +24,7 @@ const SIMULATED = new Set(["set_my_goal", "accept_invite", "ai_call_consent_gran
   "record_signup_source", "request_service_activation", "save_business", "save_buyer", "save_contact", "save_financial_model",
   "save_mail_autopilot", "save_my_a2p", "save_my_twilio", "save_offer", "save_rehab", "set_caller_id_use", "set_contract_status",
   "set_deal_status", "set_deal_targets", "set_land_buyer_alert", "set_my_reply_forwarding", "set_my_texting_live", "tap_call_log", "text_consent_grant",
-  "text_consent_revoke", "update_lead", "use_contract_template", "watchdog_status"]);
+  "text_consent_revoke", "lead_consent_set", "lead_consent_revoke", "lead_consent_status", "update_lead", "use_contract_template", "watchdog_status"]);
 
 test("the lead filters, address card and Your counties read real data in practice mode", () => {
   for (const fn of ["lead_facets", "lead_facets_view", "lead_kind_counts", "lead_filters_supported", "lead_at_address", "nearest_address",
