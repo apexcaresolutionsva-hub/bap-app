@@ -111,6 +111,7 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 10px; }
 .grid4 input, .grid4 select { width: 100%; }
 .mao { font-size: 22px; font-weight: 700; margin: 4px 0 10px; }
+input[data-est] { font-style: italic; border-style: dashed; }
 .ctr { border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .ctr .row2 { margin: 6px 0 0; }
 .lvGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
@@ -1967,7 +1968,7 @@ async function renderSellSection(leadId, dp, o) {
   const box = el("div"); dp.append(box);
   const [{ data: listing }, { data: deal }] = await Promise.all([sb.rpc("deal_for_listing", { p_lead: leadId }), sb.rpc("deal_for_lead", { p_lead: leadId })]);
   const contract = ((deal && deal.contracts) || []).find((c) => c.kind === "purchase" && c.status !== "voided");
-  const fee0 = (o && o.fee) || 10000;
+  const fee0 = Number(o && o.fee) || 0;
   let asking0 = listing ? listing.asking_price : contract && contract.price ? Number(contract.price) + Number(fee0) : o && o.mao ? Math.round(o.mao + fee0) : "";
   // reselling a wholesaler's deal: the asking price has to cover what they're asking plus your fee
   const ws = window.__wholesale, floor = ws && ws.price ? ws.price + Number(fee0) : 0;
@@ -6128,6 +6129,8 @@ function repairEstimate(sqft, year) {
     (y ? " for a house built in " + y : "") + ". Walk it or get a bid to firm it up." };
 }
 const midOf = (r) => r && (r.low != null || r.high != null) ? (r.low != null && r.high != null ? Math.round((Number(r.low) + Number(r.high)) / 2000) * 1000 : Number(r.high ?? r.low)) : null;
+// an AI ARV usable in an offer: real comps behind it (new analyses) or an ARV range (old ones); never for land
+const aiArvUsable = (r) => !!(r && !r.land && (r.v === 2 ? r.arv_supported && r.arv && r.arv.high != null : r.arv && r.arv.high != null));
 // repairs to start from when none are saved: the AI's range, else the rough estimate
 function defaultRepairs(ai, prop) {
   const r = ai && ai.repairs, v = midOf(r);
@@ -6158,6 +6161,7 @@ function priceTag(p) { if (!p) return ""; const v = Number(p.my_price); return v
 // end deal math
 async function renderDealPanel(leadId, propertyId, dp, pp) {
   dp.textContent = "";
+  window.__fillRepairs = null; if (window.__lastAiLead !== leadId) { window.__lastAi = null; window.__lastAiAt = null; window.__lastAiLead = null; }
   const [{ data, error }, plR] = await Promise.all([sb.rpc("deal_for_lead", { p_lead: leadId }),
     propertyId ? sb.rpc("pipeline_lead", { p_property: propertyId }) : Promise.resolve({ data: null })]);
   if (error) { dp.append(el("p", { class: "msg err", text: error.message })); return; }
@@ -6215,16 +6219,17 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   const inp = (id, label, val) => el("label", {}, label, el("input", { id, inputmode: "decimal", value: val ?? "" }));
   const grid = el("div", { class: "grid4" },
     inp("oArv", "After-repair value (ARV)", o.arv ?? ""), inp("oRep", "Repairs", Number(o.repairs) > 0 ? o.repairs : ""),
-    inp("oFee", "Your assignment fee", o.fee ?? 10000), inp("oPct", "Rule (% of ARV)", o.pct ?? 70));
+    inp("oFee", "Your assignment fee", o.fee ?? 0), inp("oPct", "Rule (% of ARV)", o.pct ?? 70));
   dp.append(el("p", { class: "note", text: "Your assignment fee is the profit you keep when you sell (assign) the contract to a cash buyer. " +
     "A cash buyer pays at most ARV × rule % − repairs; your max offer is that minus your fee, so the deal still works for them. Press Save offer to keep these numbers." }));
   const mao = el("div", { class: "mao" }), how = el("div", { class: "sub" }), warn = el("div", { class: "sub", style: "color:var(--sale);margin-top:4px" });
-  const repNote = el("p", { class: "note", style: "margin:2px 0" });
+  const repNote = el("p", { class: "note", style: "margin:2px 0" });   // says which numbers are estimates and where they came from
   const calc = () => {
     const arv = num($("oArv").value), rep = num($("oRep").value), fee = num($("oFee").value), pct = num($("oPct").value) || 70;
     const m = maxOffer(arv, pct, rep, fee);
     mao.textContent = arv ? "Max offer " + money(Math.max(m.offer, 0)) : "Enter the ARV to see your max offer";
-    how.textContent = arv ? "A cash buyer pays at most " + money(m.buyer) + " (" + money(arv) + " × " + pct + "% − " + money(rep) + " repairs). Your max offer leaves your " + money(fee) + " fee." : "";
+    how.textContent = arv ? "A cash buyer pays at most " + money(m.buyer) + " (" + money(arv) + " × " + pct + "% − " + money(rep) + " repairs). " +
+      (fee > 0 ? "Your max offer leaves your " + money(fee) + " fee." : "With no assignment fee, your max offer is the full cash-buyer price, so you keep nothing when you assign it. Add your fee above if you want one.") : "";
     const ai = window.__lastAi, avm = window.__lastAvm, w = [];
     if (arv && !rep) w.push("Repairs are $0. Unless the house needs nothing, this max offer is too high: enter a repair estimate.");
     const vc = arv ? valueCheck(avm && avm.value, arv, arv) : null; if (vc) w.push(vc);
@@ -6237,12 +6242,35 @@ async function renderDealPanel(leadId, propertyId, dp, pp) {
   const save = el("button", { class: "ghost small", type: "button", text: "Save offer" });
   const omsg = el("span", { class: "sub", role: "status" });
   dp.append(grid, repNote, mao, how, warn, el("div", { class: "row2" }, save, omsg));
-  // repairs never start at $0: the AI's range when there is one, else a rough per-sq-ft estimate by age
-  const fillRepairs = () => { const x = $("oRep"); if (!x || Number(o.repairs) > 0 || x.dataset.touched) return;
-    const d = defaultRepairs(window.__lastAi, window.__prop); if (!d) return;
-    x.value = d.value; repNote.textContent = d.text; calc(); };
+  // Estimates fill the empty boxes so the math shows at once: ARV from this lead's AI analysis (only with comps behind it,
+  // never for land), repairs from the AI's range or a rough per-sq-ft guide. A saved number is never replaced, a box the member
+  // typed in or cleared is left alone, and nothing is saved until the member presses Save offer or changes a number.
+  const est = {};   // field id -> why it holds an estimate
+  const showEst = () => {
+    repNote.textContent = "";
+    const why = ["oArv", "oRep"].filter((id) => est[id]).map((id) => est[id]); if (!why.length) return;
+    const clr = el("button", { class: "link", type: "button", text: "Clear estimates" });
+    clr.onclick = () => { for (const id of Object.keys(est)) { const x = $(id); if (x) { x.value = ""; x.dataset.touched = "1"; x.removeAttribute("data-est"); } delete est[id]; }
+      showEst(); calc(); };
+    repNote.append("Estimates, not saved yet: " + why.join(" ") + " Change or delete them before you save. ", clr);
+  };
+  const fillRepairs = () => {
+    const a = $("oArv"), x = $("oRep"); if (!a || !x) return;
+    const ai = window.__lastAiLead === leadId ? window.__lastAi : null;
+    if (o.arv == null && !a.dataset.touched && aiArvUsable(ai)) {
+      const v = midOf(ai.arv);
+      if (v) { a.value = v; a.setAttribute("data-est", "1");
+        est.oArv = "ARV " + money(v) + " is the middle of the AI's " + money(ai.arv.low) + " to " + money(ai.arv.high) +
+          " (from comps" + (window.__lastAiAt ? ", analyzed " + when(window.__lastAiAt) : "") + ")."; }
+    }
+    if (!(Number(o.repairs) > 0) && !x.dataset.touched) {
+      const d = defaultRepairs(ai, window.__prop);
+      if (d) { x.value = d.value; x.setAttribute("data-est", "1"); est.oRep = "Repairs " + money(d.value) + ". " + d.text; }
+    }
+    showEst(); calc(); };
   window.__fillRepairs = fillRepairs;
-  $("oRep").addEventListener("input", () => { $("oRep").dataset.touched = "1"; repNote.textContent = ""; });
+  for (const id of ["oArv", "oRep"]) $(id).addEventListener("input", () => { const x = $(id); x.dataset.touched = "1"; x.removeAttribute("data-est");
+    if (est[id]) { delete est[id]; showEst(); } });
   grid.addEventListener("input", calc); fillRepairs(); calc();
   // saved when a field is left or on Save, and only when the numbers are real; it used to save while typing
   const saveOffer = async (manual) => {
@@ -7748,7 +7776,8 @@ function renderAnalysis(box, a, at, act) {
   box.textContent = "";
   if (!a) return;
   const r = a;
-  window.__lastAi = r; if (window.__fillRepairs) window.__fillRepairs();
+  window.__lastAi = r; window.__lastAiAt = at; window.__lastAiLead = (box.dataset && box.dataset.lead) || null;
+  if (window.__fillRepairs) window.__fillRepairs();
   const rng = (o) => o && (o.low != null || o.high != null) ? money(o.low) + " to " + money(o.high) : "Not enough data";
   box.append(el("div", {}, el("span", { class: "badge" + (r.verdict === "pursue" ? " signed" : r.verdict === "pass" ? " warn" : ""), text: VERDICT[r.verdict] || r.verdict || "" }), " ",
     el("b", { text: r.headline || "" })));
@@ -7856,11 +7885,11 @@ function renderAnalysis(box, a, at, act) {
     list("Questions to ask the seller", r.seller_questions);
   }
   // the offer button needs real comps behind the ARV (new analyses) or an ARV range (old ones)
-  const canUse = r.v === 2 ? r.arv_supported && r.arv && r.arv.high != null : r.arv && r.arv.high != null;
+  const canUse = aiArvUsable(r);
   if (canUse) {
     const use = el("button", { class: "ghost small", type: "button", text: "Use these numbers in my offer" });
     use.onclick = () => { const mid = (o) => o.low != null && o.high != null ? Math.round((Number(o.low) + Number(o.high)) / 2) : (o.high ?? o.low);
-      if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) $("oRep").value = mid(r.repairs); $("oRep").dataset.touched = r.repairs ? "1" : ""; $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").dispatchEvent(new Event("change", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
+      if ($("oArv")) { $("oArv").value = mid(r.arv); if (r.repairs) { $("oRep").value = mid(r.repairs); $("oRep").dispatchEvent(new Event("input", { bubbles: true })); } $("oRep").dataset.touched = r.repairs ? "1" : ""; $("oArv").dispatchEvent(new Event("input", { bubbles: true })); $("oArv").dispatchEvent(new Event("change", { bubbles: true })); $("oArv").scrollIntoView({ block: "center" }); } };
     box.append(use);
   } else if (r.v === 2 && !r.land) {
     if (act && act.value) {
@@ -7887,7 +7916,7 @@ function aiRunSteps(mode, ctx) {
 }
 async function renderAiSection(leadId, dp, propertyId, pp) {
   dp.append(el("h3", { text: "AI deal analysis" }));
-  const box = el("div"); const msg = el("span", { class: "sub", role: "status", text: aiFlash }); aiFlash = "";
+  const box = el("div", { "data-lead": leadId }); const msg = el("span", { class: "sub", role: "status", text: aiFlash }); aiFlash = "";
   const run = el("button", { class: "primary small", type: "button", id: "ppAiRun", text: "Run AI analysis" });
   const all = el("button", { class: "ghost small", type: "button", text: "Research this lead (all steps)" });
   dp.append(el("p", { class: "sub", style: "margin:0 0 6px", text: "Run AI analysis reviews this lead with the value, comps and owner info BAP already has: no skip trace, no paid lookups. " +
