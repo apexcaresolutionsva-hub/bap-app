@@ -1,0 +1,21 @@
+name: Text contrast check
+
+# Dec 2026: the tour box showed near-white text on a white card in dark mode. This check reads every page's
+# styles and fails when any text is below WCAG AA in light or dark mode, or a color token is never defined.
+# See tests/contrast.test.mjs for what to do when it fails.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contrast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/contrast.test.mjs

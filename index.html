@@ -26,7 +26,8 @@
   --brand: #0a66d9; --brand-ink: #ffffff; --focus: #0a66d9; --tint: #e8f1fd;
   --bar: #ffffff; --bar-ink: #1d1d1f;
   --sale: #b42318; --sale-bg: #fdecea; --tax: #8a5300; --tax-bg: #fff4dd;
-  --code: #48484c; --code-bg: #ececef; --ok: #1f7a4d;
+  --code: #48484c; --code-bg: #ececef; --ok: #1f7a4d; --ok-bg: #e3f4ea; --sale-ink: #ffffff;
+  --card: #ffffff; /* raised surface: tours, popups, previews. Always pair with color: var(--ink) */
   --radius: 12px;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -38,7 +39,8 @@
     --brand: #4da3ff; --brand-ink: #00152e; --focus: #4da3ff; --tint: #12263f;
     --bar: #1c1c1e; --bar-ink: #f5f5f7;
     --sale: #ff9b8f; --sale-bg: #40201d; --tax: #f2c36b; --tax-bg: #3a2c0b;
-    --code: #d1d1d6; --code-bg: #2c2c2e; --ok: #6fd3a0;
+    --code: #d1d1d6; --code-bg: #2c2c2e; --ok: #6fd3a0; --ok-bg: #12301f; --sale-ink: #1a0503;
+    --card: #2c2c2e;
   }
 }
 :root[data-theme="dark"] {
@@ -47,7 +49,8 @@
   --brand: #4da3ff; --brand-ink: #00152e; --focus: #4da3ff; --tint: #12263f;
   --bar: #1c1c1e; --bar-ink: #f5f5f7;
   --sale: #ff9b8f; --sale-bg: #40201d; --tax: #f2c36b; --tax-bg: #3a2c0b;
-  --code: #d1d1d6; --code-bg: #2c2c2e; --ok: #6fd3a0;
+  --code: #d1d1d6; --code-bg: #2c2c2e; --ok: #6fd3a0; --ok-bg: #12301f; --sale-ink: #1a0503;
+  --card: #2c2c2e;
 }
 *, *::before, *::after { box-sizing: inherit; }
 html { height: 100%; scroll-padding-top: env(safe-area-inset-top, 0px); }
@@ -112,7 +115,7 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .ctr .row2 { margin: 6px 0 0; }
 .lvGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
 .lvCard { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; display: grid; }
-.lvThumb { position: relative; aspect-ratio: 16 / 9; background: #0d1a2e; border: 0; padding: 0; cursor: pointer; display: block; width: 100%; }
+.lvThumb { position: relative; aspect-ratio: 16 / 9; background: #0d1a2e; color: #fff; border: 0; padding: 0; cursor: pointer; display: block; width: 100%; }
 .lvThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lvThumb .lvPlay { position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: 50%; background: rgba(0,0,0,.65); color: #fff; font-size: 22px; display: flex; align-items: center; justify-content: center; }
 .lvThumb .lvLen { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.75); color: #fff; font-size: 12px; padding: 1px 6px; border-radius: 4px; }
@@ -121,12 +124,12 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .lvBody b { font-size: 14px; }
 .lvBody label { font-size: 13px; display: flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
 .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--code-bg); color: var(--code); }
-.badge.signed { background: #e3f4ea; color: var(--ok); }
+.badge.signed { background: var(--ok-bg); color: var(--ok); }
 .badge.warn { background: var(--sale-bg); color: var(--sale); }
 .small { padding: 4px 10px; font-size: 13px; }
 @media (max-width: 860px) { .pipe { padding: 14px; } .bar .who { display: none; } }
 /* inbox */
-.ibBadge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--sale); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
+.ibBadge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--sale); color: var(--sale-ink); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
 .ibBadge.hidden { display: none; }
 .ibWrap { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 14px; align-items: start; }
 .ibList { display: grid; gap: 6px; max-height: 72vh; overflow: auto; }
@@ -188,7 +191,7 @@ aside.filters h2:first-child { margin-top: 0; }
 .checks { display: grid; gap: 6px; }
 .checks label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .checks .n { margin-left: auto; color: var(--muted); font-size: 13px; }
-.checks label.zero { opacity: .45; cursor: default; }
+.checks label.zero { color: var(--muted); cursor: default; }
 /* Nationwide leads: tick several lead types and property types, searched together */
 .natGroup { border: 0; padding: 0; margin: 10px 0 0; min-width: 0; }
 .natGroup legend { font-size: 12px; font-weight: 600; color: var(--muted); padding: 0; }
@@ -263,7 +266,7 @@ main.results { position: relative; padding: 0; }
   border-radius: 10px; padding: 8px 10px; font-size: 12px; color: var(--muted); box-shadow: 0 1px 4px rgba(10, 20, 35, .12); }
 .listpanel { position: absolute; top: 0; right: 0; bottom: 0; width: min(760px, 62%); z-index: 4; background: var(--bg);
   border-left: 1px solid var(--line); box-shadow: -6px 0 18px rgba(10, 20, 35, .15); overflow: auto; padding: 14px 16px; }
-.maplibregl-popup-content { padding: 12px 14px; border-radius: 12px; min-width: 230px; color: #16202b; }
+.maplibregl-popup-content { padding: 12px 14px; border-radius: 12px; min-width: 230px; background: #fff; color: #16202b; }   /* the map is always light */
 .mapcard .addr { font-weight: 700; }
 .mapcard .row2 { margin-top: 8px; }
 .map-hint { position: absolute; top: 112px; left: 50%; transform: translateX(-50%); z-index: 3; background: #16202b; color: #fff; border-radius: 999px;
@@ -784,7 +787,7 @@ function practicePreview(title, body) {
   const wrap = document.createElement("div");
   wrap.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px";
   const card = document.createElement("div");
-  card.style.cssText = "background:var(--card,#fff);color:inherit;max-width:560px;width:100%;max-height:80vh;overflow:auto;border-radius:12px;padding:16px";
+  card.style.cssText = "background:var(--card);color:var(--ink);max-width:560px;width:100%;max-height:80vh;overflow:auto;border-radius:12px;padding:16px";
   const h = document.createElement("b"); h.textContent = title;
   const p = document.createElement("p"); p.className = "sub"; p.textContent = "Practice mode: this would open in your mail or phone app. Nothing was sent.";
   const pre = document.createElement("pre"); pre.style.cssText = "white-space:pre-wrap;font-size:13px"; pre.textContent = body;
@@ -845,7 +848,7 @@ const PRACTICE_SAMPLES = {
   }, true);
   const bar = document.createElement("div");
   bar.id = "practiceBar"; bar.setAttribute("role", "region"); bar.setAttribute("aria-label", "Practice mode");
-  bar.style.cssText = "position:sticky;top:0;z-index:9998;background:#b8860b;color:#fff;padding:8px 12px;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;font-weight:700;font-size:14px";
+  bar.style.cssText = "position:sticky;top:0;z-index:9998;background:#7a5a00;color:#fff;padding:8px 12px;display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap;font-weight:700;font-size:14px";
   const isDemo = location.hash === "#demo" || (() => { try { return sessionStorage.getItem("bapDemo") === "1"; } catch (e) { return false; } })();
   const txt = document.createElement("span"); txt.textContent = isDemo ? "BAP DEMO: explore freely with real leads. Nothing is saved, sent or charged." : "PRACTICE MODE: real leads, but nothing is saved, sent or charged.";
   const exit = document.createElement("button"); exit.type = "button"; exit.className = "small"; exit.textContent = "Exit practice mode";
@@ -892,7 +895,7 @@ function demoTour(i = 0, steps = DEMO_STEPS) {
   const step = steps[i];
   const card = document.createElement("div");
   card.className = "demo-tour"; card.setAttribute("role", "dialog"); card.setAttribute("aria-label", "BAP demo tour");
-  card.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(440px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)";
+  card.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(440px,94vw);background:var(--card);color:var(--ink);border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)";
   const h = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
   const btn = (x, cls, fn) => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = x; b.onclick = fn; return b; };
   if (!step && steps !== DEMO_STEPS) { try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } return; }   // member tour: just close
@@ -917,7 +920,7 @@ function demoTour(i = 0, steps = DEMO_STEPS) {
       if (r.top > innerHeight / 2) { card.style.bottom = "auto"; card.style.top = "calc(env(safe-area-inset-top, 0px) + 64px)"; }   // keep the card off a bottom tab bar
     }
   }, 350);
-  card.append(h("div", "Step " + (i + 1) + " of " + steps.length, "font-size:12px;opacity:.7"), h("b", step.title, "display:block;font-size:17px;margin:2px 0 6px"), h("p", step.text, "margin:0 0 12px"));
+  card.append(h("div", "Step " + (i + 1) + " of " + steps.length, "font-size:12px;color:var(--muted)"), h("b", step.title, "display:block;font-size:17px;margin:2px 0 6px"), h("p", step.text, "margin:0 0 12px"));
   const row = document.createElement("div"); row.style.cssText = "display:flex;gap:8px;justify-content:space-between";
   row.append(btn("Skip tour", "link", () => { document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
     if (steps !== DEMO_STEPS) try { localStorage.setItem("bapTourDone", "1"); } catch (e) { /* optional */ } }),
@@ -956,7 +959,7 @@ function tourOffer(user) {
   start.onclick = () => { done(); memberTour(0); };
   const later = el("button", { class: "link", type: "button", text: "Not now" }); later.onclick = done;
   const card = el("div", { class: "tour-offer demo-tour", role: "dialog", "aria-label": "BAP tour",
-    style: "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 64px);transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" },
+    style: "position:fixed;left:50%;top:calc(env(safe-area-inset-top, 0px) + 64px);transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card);color:var(--ink);border-radius:14px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" },
     el("b", { text: "New to BAP? Take the 1-minute tour", style: "display:block;font-size:17px;margin-bottom:6px" }),
     el("p", { text: "4 quick stops: where your leads are, where saved properties go, and where to get owner phone numbers. You can open it again any time with the Tour button.", style: "margin:0 0 12px" }),
     el("div", { style: "display:flex;gap:8px;justify-content:flex-end" }, later, start));
@@ -970,7 +973,7 @@ function coach(id, title, text) {
     const t = typeof id === "string" ? document.getElementById(id) : id;
     if (!t || !t.offsetParent) { if (++tries < 40) return setTimeout(show, 200); }
     const card = el("div", { class: "demo-tour", role: "dialog", "aria-label": title,
-      style: "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card,#fff);color:inherit;border-radius:14px;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" });
+      style: "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:10001;width:min(420px,94vw);background:var(--card);color:var(--ink);border-radius:14px;padding:14px 16px;box-shadow:0 8px 30px rgba(0,0,0,.3)" });
     const ok = el("button", { class: "primary small", type: "button", text: "Got it" });
     ok.onclick = () => document.querySelectorAll(".demo-tour,.demo-ring").forEach((n) => n.remove());
     card.append(el("b", { text: title, style: "display:block;font-size:16px;margin-bottom:4px" }), el("p", { text, style: "margin:0 0 10px" }),
@@ -1076,16 +1079,16 @@ const BAPInstall = (function () {
     "#getApp p{margin:0;font-size:16px;line-height:1.45;color:var(--muted,#555)}" +
     "#getApp ol{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:10px;width:100%;text-align:left}" +
     "#getApp li{display:flex;align-items:center;gap:12px;background:var(--panel,#f5f5f7);border-radius:12px;padding:10px 12px;font-size:16px;line-height:1.35}" +
-    "#getApp li .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--brand,#0a66d9);color:#fff;font-weight:700;display:grid;place-items:center;font-size:14px}" +
+    "#getApp li .n{flex:none;width:26px;height:26px;border-radius:50%;background:var(--brand);color:var(--brand-ink);font-weight:700;display:grid;place-items:center;font-size:14px}" +
     "#getApp li svg{flex:none;width:26px;height:26px;color:var(--brand,#0a66d9)}" +
     "#getApp button{font:inherit;font-size:17px;font-weight:700;border-radius:12px;padding:13px 20px;cursor:pointer;border:0;width:100%}" +
-    "#getApp .go{background:var(--brand,#0a66d9);color:#fff}#getApp .skip{background:transparent;color:inherit;font-size:15px;font-weight:500;opacity:.8;padding:6px}" +
+    "#getApp .go{background:var(--brand);color:var(--brand-ink)}#getApp .skip{background:transparent;color:inherit;font-size:15px;font-weight:500;opacity:.8;padding:6px}" +
     "#getApp .arrow{position:fixed;left:0;right:0;bottom:calc(4px + env(safe-area-inset-bottom,0px));text-align:center;font-size:40px;color:#fff;" +
     "text-shadow:0 2px 8px rgba(0,0,0,.5);animation:getBounce 1s infinite;pointer-events:none}" +
     "#getApp.pointing{align-items:flex-start}#getApp.pointing .sheet{border-radius:0 0 18px 18px;padding-top:calc(22px + env(safe-area-inset-top,0px))}" +
     "@keyframes getBounce{0%,100%{transform:translateY(0)}50%{transform:translateY(10px)}}" +
     ".getAppBtn{display:inline-flex;align-items:center;gap:6px;font-weight:600}.getAppBtn svg{width:16px;height:16px}" +
-    ".bar .getAppBtn{background:var(--brand,#0a66d9)!important;color:#fff!important;border-color:transparent!important}" +
+    ".bar .getAppBtn{background:var(--brand)!important;color:var(--brand-ink)!important;border-color:transparent!important}" +
     ".auth .getAppBtn{margin:0 0 18px;border:1px solid var(--brand,#0a66d9);color:var(--brand,#0a66d9);background:transparent;border-radius:var(--radius,12px);padding:9px 14px;cursor:pointer;font:inherit;font-weight:600}" +
     "@media (max-width:420px){.bar .getAppBtn .long{display:none}header.bar{gap:6px;padding-left:12px;padding-right:12px}header.bar>button{white-space:nowrap;padding:5px 8px;font-size:14px}}";
   document.head.append(css);
@@ -4750,7 +4753,7 @@ async function outreachTermsForm(onDone, focusState) {
       ...on.map((x) => x.row));
   }
   const grid = el("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:4px;margin:6px 0" },
-    ...rows.map((x) => el("label", { title: x.paused ? "BAP has paused this state" : "", style: "display:flex;gap:4px;align-items:center" + (x.registration ? ";font-weight:600" : "") + (x.paused ? ";opacity:.5" : "") },
+    ...rows.map((x) => el("label", { title: x.paused ? "BAP has paused this state" : "", style: "display:flex;gap:4px;align-items:center" + (x.registration ? ";font-weight:600" : "") + (x.paused ? ";color:var(--muted)" : "") },
       x.cb, el("span", { text: x.state + (x.registration ? "*" : "") }))));
   const all = el("button", { class: "small", type: "button", text: "Select all" }), none = el("button", { class: "small", type: "button", text: "Clear" });
   all.onclick = () => { rows.forEach((x) => { if (!x.paused) x.cb.checked = true; }); drawRegs(); };
@@ -5666,7 +5669,7 @@ async function openConsentBulk(host, rows, opts) {
   box.append(el("label", {}, "What you're recording", mode),
     el("div", { class: "row2", style: "gap:16px;flex-wrap:wrap;margin:6px 0" },
       el("label", { class: "check" }, wText, " Texts from your BAP number"),
-      el("label", { class: "check", style: canAi ? "" : "opacity:.6" }, wAi, " AI calls" + (canAi ? " (needs it in writing)" : " (only an owner, admin or acquisitions member can record this)"))),
+      el("label", { class: "check", style: canAi ? "" : "color:var(--muted)" }, wAi, " AI calls" + (canAi ? " (needs it in writing)" : " (only an owner, admin or acquisitions member can record this)"))),
     howRow, srcRow, fileRow, el("label", {}, "Date they gave it", date), el("label", {}, "Details (who, how, what they said)", details));
   // the numbers, grouped by lead
   const list = el("div", { style: "margin-top:10px;max-height:420px;overflow:auto" });
@@ -6933,7 +6936,7 @@ async function openBlitz(host, rows, opts) {
     const more = el("div", { class: "sub" }); extra.set(s.key, more);
     if (s.off) { cb.disabled = true; }
     cb.onchange = () => { if (cb.checked) picks.add(s.key); else picks.delete(s.key); refresh(); };
-    list.append(el("label", { class: "check", style: "display:block;margin:4px 0" + (s.off ? ";opacity:.6" : "") }, cb, " ", el("b", { text: s.label }),
+    list.append(el("label", { class: "check", style: "display:block;margin:4px 0" + (s.off ? ";color:var(--muted)" : "") }, cb, " ", el("b", { text: s.label }),
       s.key === "postcard" ? el("span", {}, " ", size) : null, line), more);
   }
   // what's needed before texts, AI calls and the calling team can go: a way forward right under each
