@@ -2192,24 +2192,85 @@ let mapCardOpen = null;
 function showMapCard(popup) {
   if (mapCardOpen && mapCardOpen !== popup) mapCardOpen.remove();
   mapCardOpen = popup;
+  // MapLibre focuses the card's first button with a plain focus(), and the browser then scrolls the page (or the map box
+  // itself) to show it, which pushed the top of the card, with the address, off screen. keepCardInView focuses it without scrolling.
+  popup.options.focusAfterOpen = false;
   popup.on("close", () => { if (mapCardOpen === popup) { mapCardOpen = null; $("mapWrap").classList.remove("card-open"); } });
   $("mapWrap").classList.add("card-open");
   popup.addTo(leadMap);
   keepCardInView(popup);
   return popup;
 }
-// a card taller than the space above its pin used to run off the top of the map (under the top bar):
-// move the map just enough to show all of it, again when its photo loads and makes it taller
+// The part of the map a person can actually see: inside the window, below the sticky top bar, above the phone tab bar.
+// The map box alone isn't enough: in a short window (or a zoomed-in browser) the page scrolls, and part of the map
+// sits under the top bar or off screen, so a card "inside the map" can still be hidden.
+function mapVisibleBox() {
+  const m = leadMap.getContainer().getBoundingClientRect(), vv = window.visualViewport;
+  let top = Math.max(m.top, vv ? vv.offsetTop : 0), bottom = Math.min(m.bottom, vv ? vv.offsetTop + vv.height : innerHeight);
+  const left = Math.max(m.left, vv ? vv.offsetLeft : 0), right = Math.min(m.right, vv ? vv.offsetLeft + vv.width : innerWidth);
+  const bar = document.querySelector("header.bar");
+  if (bar) { const b = bar.getBoundingClientRect(); if (b.height && b.bottom > top && b.top <= top + 1) top = b.bottom; }
+  const tabs = $("views");
+  if (tabs && !tabs.classList.contains("hidden") && getComputedStyle(tabs).position === "fixed") {
+    const t = tabs.getBoundingClientRect(); if (t.height && t.top < bottom && t.bottom >= bottom - 1) bottom = t.top;
+  }
+  return { m, top, bottom, left, right };
+}
+// Keep the whole card (address first) and its pin on screen: scroll the page if too little of the map shows,
+// make a card taller than the space scroll inside itself, then move the map just enough. Runs again when the card
+// grows (its photo loads) and when the window changes size.
 function keepCardInView(popup) {
+  const pad = 12;
+  let focused = false, passes = 0;
   const fit = () => {
     const box = popup.getElement && popup.getElement(); if (!box || !box.isConnected) return;
-    const m = leadMap.getContainer().getBoundingClientRect(), r = box.getBoundingClientRect(), pad = 12;
+    const content = box.querySelector(".maplibregl-popup-content"); if (!content) return;
+    const mapBox = leadMap.getContainer(); if (mapBox.scrollTop || mapBox.scrollLeft) { mapBox.scrollTop = 0; mapBox.scrollLeft = 0; }
+    const span = () => {   // the card plus the gap down (or up) to its pin, on screen
+      const r = box.getBoundingClientRect(), m = mapBox.getBoundingClientRect(), p = leadMap.project(popup.getLngLat());
+      const px = m.left + p.x, py = m.top + p.y;
+      return { top: Math.min(r.top, py), bottom: Math.max(r.bottom, py), left: Math.min(r.left, px), right: Math.max(r.right, px), card: r };
+    };
+    let v = mapVisibleBox(), u = span();
+    // too little of the map on screen for this card: scroll the page toward the hidden part of the map first
+    if (v.bottom - v.top < u.bottom - u.top + 2 * pad) {
+      let s = 0;
+      if (v.m.top < v.top) s = -(v.top - v.m.top);
+      else if (v.m.bottom > v.bottom) s = Math.min(v.m.bottom - v.bottom, v.m.top - v.top);
+      if (Math.abs(s) > 1) { window.scrollBy(0, s); v = mapVisibleBox(); u = span(); }
+    }
+    // still taller than the space: the card scrolls inside, so its top line (the address) and buttons stay reachable
+    const gap = (u.bottom - u.top) - u.card.height;
+    const maxH = Math.max(140, Math.floor(v.bottom - v.top - 2 * pad - gap));
+    if (content.style.maxHeight !== maxH + "px") { content.style.maxHeight = maxH + "px"; content.style.overflowY = "auto"; }
+    const maxW = Math.max(200, Math.min(300, Math.floor(v.right - v.left - 2 * pad))) + "px";
+    if (popup.getMaxWidth() !== maxW) popup.setMaxWidth(maxW);
+    u = span();
     let dx = 0, dy = 0;
-    if (r.top < m.top + pad) dy = r.top - (m.top + pad); else if (r.bottom > m.bottom - pad) dy = Math.min(r.bottom - (m.bottom - pad), r.top - (m.top + pad));
-    if (r.left < m.left + pad) dx = r.left - (m.left + pad); else if (r.right > m.right - pad) dx = r.right - (m.right - pad);
-    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) leadMap.panBy([dx, dy], { duration: 250 });
+    if (u.top < v.top + pad) dy = u.top - (v.top + pad);
+    else if (u.bottom > v.bottom - pad) dy = Math.min(u.bottom - (v.bottom - pad), u.top - (v.top + pad));
+    if (u.left < v.left + pad) dx = u.left - (v.left + pad);
+    else if (u.right > v.right - pad) dx = Math.min(u.right - (v.right - pad), u.left - (v.left + pad));
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      leadMap.panBy([dx, dy], { duration: 250 });
+      // after the move MapLibre may flip the card to the other side of its pin (it picks the side with room in the whole
+      // map box, not the part on screen), so check again once the move ends; a few passes always settle it
+      if (passes++ < 4) leadMap.once("moveend", fit);
+    }
+    if (!focused) {   // keyboard users land on the card's first button or link (never a text box: that pops up the phone keyboard)
+      focused = true;
+      const f = content.querySelector("button, a[href]");
+      if (f) try { f.focus({ preventScroll: true }); } catch (e) { /* old browser: skip */ }
+    }
   };
-  const start = () => { fit(); if (window.ResizeObserver && popup.getElement()) { const ro = new ResizeObserver(() => fit()); ro.observe(popup.getElement()); popup.on("close", () => ro.disconnect()); } };
+  const onResize = () => { passes = 0; fit(); };
+  const start = () => {
+    fit();
+    const el0 = popup.getElement();
+    if (window.ResizeObserver && el0) { const ro = new ResizeObserver(() => { passes = 0; fit(); }); ro.observe(el0); popup.on("close", () => ro.disconnect()); }
+    window.addEventListener("resize", onResize);
+    popup.on("close", () => window.removeEventListener("resize", onResize));
+  };
   if (leadMap.isMoving()) leadMap.once("moveend", start); else requestAnimationFrame(start);
 }
 function openList() { if (mapCardOpen) mapCardOpen.remove(); listOpen = true; $("listPanel").classList.remove("hidden"); state.page = 0; search(); }
