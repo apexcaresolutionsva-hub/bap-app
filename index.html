@@ -4685,7 +4685,9 @@ const DIAL_ATTEST = "I have permission to call the people I call with BAP, and I
 let bapOwnerP = null;
 /* ---------- calling and texting terms: one checkbox per company (owner or admin), logged with time, IP and browser ----------
    Needs migration 080. Until it's in, my_outreach_status errors and the old one-line terms above still apply. */
-/* ---------- 111: the company picks its states (all 51 allowed); registration states need "registered" + number or "exempt" + why;
+/* ---------- 111: the company picks its states (all 51 allowed). Since migration 146 (Dec 10 2026) no state is flagged for
+   registration, so the registration box, stars and legend stay hidden; the code is kept so the flag can come back;
+   (old:) registration states need "registered" + number or "exempt" + why;
    calls / texts / automated texts; every person who calls or texts also accepts once, personally ---------- */
 async function outreachTermsForm(onDone, focusState) {
   const r = await sb.rpc("my_outreach_status");
@@ -4761,7 +4763,7 @@ async function outreachTermsForm(onDone, focusState) {
     terms,
     el("div", { class: "row2", style: "gap:14px;margin:6px 0;flex-wrap:wrap" }, el("label", {}, kinds.call, " Calls"), el("label", {}, kinds.sms, " Texts"),
       el("label", {}, kinds.auto_sms, " Automated texts (only to numbers with written permission)")),
-    el("div", { class: "row2", style: "gap:8px;align-items:center" }, el("b", { text: "States" }), all, none, el("span", { class: "sub", text: "* needs registration" })),
+    el("div", { class: "row2", style: "gap:8px;align-items:center" }, el("b", { text: "States" }), all, none, rows.some((x) => x.registration) ? el("span", { class: "sub", text: "* needs registration" }) : null),
     grid, regBox,
     el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, agree,
       el("span", { text: "I accept these terms for my company and myself. We're responsible for our calls and texts, including Do Not Call, consent, STOP requests and state registration, and what I entered above is true." })),
