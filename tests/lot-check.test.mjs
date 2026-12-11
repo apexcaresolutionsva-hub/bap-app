@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const cut = (t) => { const i = html.indexOf(t); assert.ok(i >= 0, t); const r = html.slice(i); return r.slice(0, r.slice(1).search(/\n(?=[a-zA-Z$/])/) + 1); };
 const names = ["ringArea", "inRings", "segDist", "lineDist", "lotEdges", "edgeNormal", "alongEdge", "roadDists", "assignRoles", "setbackFor", "buildGrid", "largestRect", "fitFootprint", "classifyZone", "lotPlane", "lotHazards"];
-const F = new Function(cut("const ZONE_DEFAULTS = {") + "\n" + names.map((n) => cut("function " + n + "(")).join("\n") + "\nreturn { ZONE_DEFAULTS, " + names.join(", ") + " };")();
+const F = new Function(cut("const ZONE_DEFAULTS = {") + "\n" + cut("const ZONE_LOCAL = [") + "\n" + names.map((n) => cut("function " + n + "(")).join("\n") + "\nreturn { ZONE_DEFAULTS, " + names.join(", ") + " };")();
 const M = 0.3048;
 // a 100 ft wide by 150 ft deep lot, street along the bottom (y = 0), drawn counterclockwise
 const W = 100 * M, D = 150 * M;
@@ -107,4 +107,29 @@ test("contour lines and steep ground are land layers from USGS elevation, with a
   assert.match(html, /const order = \["sat", "slope", "flood", "water", "contours"\]/);
   assert.match(html, /lotCheckBtn\(a\.lat, a\.lng/);
   assert.match(html, /id="lotPanel"/);
+});
+
+test("zoning codes from the city and county maps added Dec 11 2026 get the right kind", () => {
+  const c = F.classifyZone;
+  const cases = [
+    ["R-7.5(A)", "Single Family", "City of Dallas zoning", "sf"], ["MF-2(A)", "Multifamily", "City of Dallas zoning", "mf"],
+    ["CR", "CR", "City of Dallas zoning", "com"], ["D(A)", "D(A)", "City of Dallas zoning", "mf"], ["IR", "IR", "City of Dallas zoning", "ind"], ["A-5", null, "City of Fort Worth zoning", "sf"],
+    ["C", null, "City of Fort Worth zoning", "mf"], ["E", null, "City of Fort Worth zoning", "com"], ["K", null, "City of Fort Worth zoning", "ind"],
+    ["SF-3-NP", "SF-3", "City of Austin zoning", "sf"], ["CS-MU-V-NP", "CS", "City of Austin zoning", "mix"], ["GR-CO", "GR", "City of Austin zoning", "com"],
+    ["A", null, "City of St. Louis zoning", "sf"], ["C", null, "City of St. Louis zoning", "mf"], ["J", null, "City of St. Louis zoning", "ind"],
+    ["D-3", null, "City of Indianapolis / Marion County zoning", "sf"], ["D-8", null, "City of Indianapolis / Marion County zoning", "mf"],
+    ["C-4", null, "City of Indianapolis / Marion County zoning", "com"], ["R-8", null, "Baltimore City zoning", "mf"], ["R-3", null, "Baltimore City zoning", "sf"],
+    ["R6A", null, "New York City zoning", "mf"], ["R3-2", null, "New York City zoning", "sf"], ["C4-4", null, "New York City zoning", "com"], ["M1-1", null, "New York City zoning", "ind"],
+    ["RS-3", null, "City of Chicago zoning", "sf"], ["RT-4", null, "City of Chicago zoning", "mf"], ["B3-2", null, "City of Chicago zoning", "com"], ["DX-12", null, "City of Chicago zoning", "mix"],
+    ["AR-1", "Apartment Residential", "City of Columbus zoning", "mf"], ["[Q]R3-1", "Multiple Family Residential", "City of Los Angeles zoning", "mf"],
+    ["R1-1", null, "City of Los Angeles zoning", "sf"], ["RSA-5", "Residential", "City of Philadelphia zoning", "sf"], ["RSA-5", "Residential/Multi-Family/Residential Mixed-Use", "City of Philadelphia zoning", "sf"], ["RM-1", null, "City of Philadelphia zoning", "mf"], ["D5", null, "City of Indianapolis / Marion County zoning", "sf"], ["D8", null, "City of Indianapolis / Marion County zoning", "mf"], ["HU-RD2", "Historic Urban Two-Family Residential District", "City of New Orleans zoning", "mf"], ["RT-4", null, "City of Chicago zoning", "mf"], ["CMX-2", "Commercial/Mixed-Use", "City of Philadelphia zoning", "mix"],
+    ["RTA-1", "Residential", "City of Philadelphia zoning", "mf"], ["R-100", null, "Gwinnett County zoning", "sf"], ["R-TH", null, "Gwinnett County zoning", "mf"],
+    ["OI", null, "Gwinnett County zoning", "com"], ["RS-14 (Residential single-family)", null, "City of Conyers zoning", "sf"], ["TF-3", null, "City of Wichita zoning", "mf"],
+    ["GC", null, "City of Wichita zoning", "com"], ["N1-A", "Neighborhood 1", "City of Charlotte zoning", "sf"], ["N2-B", "Neighborhood 2", "City of Charlotte zoning", "mf"],
+    ["ML-2", "Manufacturing and Logistics 2", "City of Charlotte zoning", "ind"], ["RU-1", "Single-family residential", "Miami-Dade County zoning", "sf"],
+    ["BU-2", "Special business district", "Miami-Dade County zoning", "com"], ["GR-1", "Rural Residential", "Pima County zoning", "sf"], ["CB-1", "Local Business", "Pima County zoning", "com"],
+    ["R1D-L", "Residential Single-Unit Detached Low Density", "City of Pittsburgh zoning", "sf"], ["RM-M", "Residential Multi-Unit Moderate Density", "City of Pittsburgh zoning", "mf"],
+    ["NR1", "Neighborhood Residential 1", "City of Seattle zoning", "sf"], ["LR2", "Lowrise 2", "City of Seattle zoning", "mf"],
+  ];
+  for (const [code, desc, src, want] of cases) assert.equal(c(code, desc, src), want, `${code} (${src})`);
 });

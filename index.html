@@ -2383,7 +2383,7 @@ function openGuide() {
     ["Hollow rings and county counts", "A hollow ring is a lead BAP has placed at its zip code or city because the exact address hasn't been matched yet. A white circle with a ~ count is leads BAP can only place in their county; tap it to see them in the list. They all count in filters and the list, and move to an exact pin once matched."],
     ["No filing yet", "Leads with no public filing (no foreclosure, tax, code or probate record), only owner signals such as absentee, out-of-state, senior or company-owned. Pick it under lead type to see just these."],
     ["Land layers", "Turn on water, FEMA flood zones, power lines, pipelines, aerial photos and the last sale on each lot, anywhere in the US. Flood zones show once zoomed in to a few streets; power lines and pipelines once zoomed in to about a county; last sale shows on the lot lines when zoomed in close, where the county or state map publishes it (states that keep sale prices private show the date only). Each property card links to the official FEMA flood map and the federal pipeline map."],
-    ["What can I build here?", "On any property card, or after tapping an empty lot. Shows the lot size and the length of each side, the zoning district where BAP has a zoning map (Hampton Roads, Virginia and Colorado so far), the area left after setbacks in yellow, the biggest building that fits and whether a building size you type fits, plus ground slope, flood zone, power lines, pipelines, wetlands and water. Setbacks, height and coverage are typical figures you can change, not the city's actual rule: confirm with the local planning office. Contour lines and steep ground are also under Land layers."],
+    ["What can I build here?", "On any property card, or after tapping an empty lot. Shows the lot size and the length of each side, the zoning district where BAP has the city or county zoning map (about 65 so far, including Dallas, Fort Worth, Austin, Charlotte, Atlanta's Gwinnett and DeKalb counties, Miami-Dade, Orlando, Fort Myers, New York City, Philadelphia, Pittsburgh, Chicago, Detroit, Columbus, Cleveland, Cincinnati, Indianapolis, Baltimore, St. Louis, Wichita, New Orleans, Minneapolis, Denver, Aurora, Boulder, Mesa, Scottsdale, Tucson, Las Vegas, Seattle, Los Angeles, San Francisco and Hampton Roads, Virginia), the area left after setbacks in yellow, the biggest building that fits and whether a building size you type fits, plus ground slope, flood zone, power lines, pipelines, wetlands and water. Setbacks, height and coverage are typical figures you can change, not the city's actual rule: confirm with the local planning office. Contour lines and steep ground are also under Land layers."],
     ["Heat map", "Switches pins to a heat layer: brighter areas have more distressed properties. Use it to pick neighborhoods, then switch back to pins to open leads."],
     ["Filters", "Pick a county, lead type, owner signals, auction date, price and minimum score, then tap Show results. With a county picked, Show list searches the whole county, not just the map view."],
     ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you tick several types at once too."],
@@ -3288,15 +3288,33 @@ const ZONE_DEFAULTS = {
   open: { name: "park or open space", front: 25, side: 25, rear: 25, height: 25, cover: 5 },
 };
 // the kind of zoning from a district code and name, like "U-SU-C" (Denver single unit), "A-12" (Virginia Beach apartments)
-function classifyZone(code, desc) {
-  const c = String(code || "").toUpperCase().trim(), d = String(desc || "").toLowerCase(), s = c + " " + d;
+// The kind of district a zoning code is, for the typical figures. `src` is the zoning map's name: a few cities use
+// letters or numbers that mean something else elsewhere (Fort Worth's A-5 is one-family; Virginia Beach's A-12 is apartments).
+const ZONE_LOCAL = [
+  [/dallas/i, (c) => /^D\(|^TH-|^MF-|^MH/.test(c) ? "mf" : /^(CR|RR|CS|NS|NO|LO|MO|GO|GR)\b|^(CR|RR|CS|NS|NO|LO|MO|GO)[-(]/.test(c) ? "com" : /^(IR|IM|LI)\b|^(IR|IM|LI)[-(]/.test(c) ? "ind" : /^CA-|^MU-|^MC-|^WMU|^WR/.test(c) ? "mix" : /^R-|^PD|^A\(/.test(c) ? "sf" : null],
+  [/fort worth/i, (c) => /^A(R|-)/.test(c) ? "sf" : /^(B|CR|C|D)\b/.test(c) ? "mf" : /^(E|ER|F|FR|G|H)\b/.test(c) ? "com" : /^(I|J|K)\b/.test(c) ? "ind" : /^MU|^UR|^TL/.test(c) ? "mix" : null],
+  [/st\. louis/i, (c) => /^A\b/.test(c) ? "sf" : /^[B-E]\b/.test(c) ? "mf" : /^[FGH]\b/.test(c) ? "com" : /^I\b/.test(c) ? "mix" : /^[JK]\b/.test(c) ? "ind" : null],
+  [/indianapolis/i, (c) => /^D-?(A|S|1|2|3|4|5|5II)$/.test(c) ? "sf" : /^D-?(\d|P)/.test(c) ? "mf" : /^CBD|^MU|^UQ/.test(c) ? "mix" : /^SU/.test(c) ? "open" : null],
+  [/baltimore/i, (c) => /^R-([7-9]|10)\b/.test(c) ? "mf" : /^R-[1-6]\b/.test(c) ? "sf" : /^TOD|^IMU|^C-5/.test(c) ? "mix" : /^OR\b/.test(c) ? "com" : null],
+  [/new york/i, (c) => /^R[1-3]/.test(c) ? "sf" : /^R/.test(c) ? "mf" : /^C/.test(c) ? "com" : /^M/.test(c) ? "ind" : /^PARK|^BPC/.test(c) ? "open" : null],
+  [/chicago/i, (c) => /^RS/.test(c) ? "sf" : /^R[TM]/.test(c) ? "mf" : /^[BC]\d/.test(c) ? "com" : /^(M\d|PMD)/.test(c) ? "ind" : /^D[CXRS]|^T\b/.test(c) ? "mix" : /^POS/.test(c) ? "open" : null],
+  [/philadelphia/i, (c) => /^RS[AD]/.test(c) ? "sf" : /^(RTA|RM\d)/.test(c) ? "mf" : /^(RMX|CMX)/.test(c) ? "mix" : /^I-?\d|^IRMX|^ICMX/.test(c) ? "ind" : null],
+  [/columbus/i, (c) => /^(AR|ARLD|AR-|R-4|R-?2F)/.test(c) ? "mf" : null],
+  [/city of los angeles/i, (c) => /^(R1|RS|RE|RA|RW1|RU|RZ)/.test(c) ? "sf" : /^(R2|RD|R3|R4|R5|RAS|RW2)/.test(c) ? "mf" : /^(CM|MR)/.test(c) ? "ind" : null],
+  [/austin/i, (c) => /^(SF|RR|LA)/.test(c) ? "sf" : /^(MF|MH|TH)/.test(c) ? "mf" : /^(CS|CH|GR|LR|LO|GO|NO|CR|W\/LO)/.test(c) ? (/-MU/.test(c) ? "mix" : "com") : /^(DMU|CBD|PUD.*MU|TOD)/.test(c) ? "mix" : /^(LI|MI|IP|R&D)/.test(c) ? "ind" : /^P\b/.test(c) ? "open" : null],
+  [/pima|tucson/i, (c) => /^(GR|SR|SH|RH|CR|R-?1|RX|ML|IR|MH)/.test(c) ? "sf" : /^(TR|R-?[23])/.test(c) ? "mf" : /^(CB|C-?\d|NC|O-?\d|OCR|P-I)/.test(c) ? "com" : /^(CI|I-?\d)/.test(c) ? "ind" : null],
+];
+function classifyZone(code, desc, src) {
+  // a condition or a temporary tag in front ("[Q]R3-1", "(T)C2") isn't the district
+  const c = String(code || "").toUpperCase().trim().replace(/^(\[[A-Z]+\]|\([A-Z]+\)|\s)+/, ""), d = String(desc || "").toLowerCase(), s = c + " " + d;
   if (!c && !d) return "sf";
+  for (const [re, f] of ZONE_LOCAL) if (src && re.test(src) && c) { const k = f(c); if (k) return k; }
   if ((/^OS\b|^OS-|\bOS-|open space|\bparks?\b|conservation|preserv|cemetery|recreation/i.test(s)) && !/business|office|industr|commerc|residen/i.test(d)) return "open";
-  if (/^D-|-MX|^MX|\bMX\b|^MU\b|^MU-|mixed|downtown|\bcbd\b|central business/i.test(s)) return "mix";
-  if (/^I-|^I\d|^M-?\d|^IND|^LI\b|industr|manufactur|warehouse/i.test(s)) return "ind";
-  if (/^A-\d\d|^RM|^R-?M\b|^R-?M-|^MF|^MR|-RH-|-TH-|-TU-|-MU-|-RO-|multi|apartment|town ?house|duplex|two[- ]family|two[- ]unit/i.test(s)) return "mf";
-  if (/^C-|^C\d|^B-?\d|^CB|^GB|^NB|^HB|commerc|business|retail|office/i.test(s)) return "com";
-  if (/^A-?\d?\b|^AG|^AR\b|^RA\b|agricult|rural|farm/i.test(s)) return "ag";
+  if (/^D-|-MX|^MX|\bMX\b|^[CR]MX|^MU\b|^MU-|^DMU|^TOD|^SD\d|^CAC|^RAC|^T[56]\b|mixed|downtown|\bcbd\b|central business|town center/i.test(s)) return "mix";
+  if (/^I-|^I\d|^M-?\d|^M$|^IND|^LI\b|^(IL|IG|IH|HI|GI|PMD|PDR|ML)(\b|-|\d)|industr|manufactur|warehouse|production/i.test(s)) return "ind";
+  if (/^A-\d\d|^RM|^R-?M\b|^R-?M-|^MF|^MR|^HR-|^RT-?\d|^RTA|^TF-|^TH-|^R-TH\b|^N2-|-RH-|-TH-|-TU-|-MU-|-RO-|multi|apartment|town ?house|duplex|two[- ]family|two[- ]unit|rowhouse|lowrise|midrise|highrise/i.test(s)) return "mf";
+  if (/^C-|^C\d|^B-?\d|^CB|^GB|^NB|^HB|^(GC|LC|CN|CC|CG|NC|NS|LB|OI|CPD|BU)(\b|-|\d)|commerc|business|retail|office/i.test(s)) return "com";
+  if (/^A-?\d?\b|^AG|^AR\b|^RA\b|^AU\b|agricult|rural|farm/i.test(s)) return "ag";
   return "sf";
 }
 function lotPlane(lng0, lat0) {
@@ -3539,7 +3557,7 @@ async function openLotCheck(lat, lng, label) {
   }
   if (lotState !== me) return;
   me.r = r;
-  const cls = r.zoning ? classifyZone(r.zoning.code, r.zoning.desc) : "sf";
+  const cls = r.zoning ? classifyZone(r.zoning.code, r.zoning.desc, r.zoning.src) : "sf";
   me.cls = cls;
   me.S = { ...ZONE_DEFAULTS[cls] };
   me.W = 40; me.D = 30;
@@ -3604,7 +3622,8 @@ function renderLot() {
   }
   // zoning and the figures used
   const z = r.zoning, D = ZONE_DEFAULTS[me.cls];
-  const zSec = sec("Zoning", line(z ? z.code + (z.desc && z.desc !== z.code ? " (" + z.desc + ")" : "") + ", from the city or county zoning map." : "BAP has no zoning map for this area yet."),
+  const zSec = sec("Zoning", line(z ? z.code + (z.desc && z.desc !== z.code ? " (" + z.desc + ")" : "") + ", from the " + (z.src ? z.src.replace(/ zoning$/i, "") + " zoning" : "city or county zoning") + " map." : "BAP has no zoning map for this area yet."),
+    z && /berks/i.test(z.src || "") ? el("div", { class: "sub", text: "Information is based on geospatial data from the County of Berks." }) : null,
     el("div", { class: "sub", text: "Figures below are typical for " + D.name + " zoning, not this city's rule. Change them to match the local code." }));
   const inputs = el("div", { class: "lc-grid" });
   const num = (key, lab, unit) => {
