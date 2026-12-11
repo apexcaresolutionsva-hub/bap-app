@@ -331,6 +331,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .chip.tax_lien { background: var(--tax-bg); color: var(--tax); }
 .chip.unsafe_structure { background: var(--sale-bg); color: var(--sale); }
 .chip.stacked { background: #ede9fe; color: #5b21b6; }
+.dscr-slot:empty { display: none; }
+.chip.dscr.ok { background: var(--ok-bg); color: var(--ok); }
+.chip.dscr.short { background: var(--sale-bg); color: var(--sale); }
+.dscr-panel:empty { display: none; }
+.dscr-big { font-weight: 600; margin: 6px 0; }
+.dscr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.dscr-grid label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.dscr-grid input { width: 100%; }
 .chip.land_purchase { background: #dcfce7; color: #15803d; }
 .chip.bank_owned { background: var(--sale-bg); color: var(--sale); }
 .chip.land_bank { background: #ecfccb; color: #3f6212; }
@@ -785,7 +793,7 @@ const PRACTICE_READS = new Set(["my_goal", "lead_map", "lead_search", "lead_face
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
   "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread", "land_buyer_counties",
-  "my_service_costs", "consent_phones"]);
+  "my_service_costs", "consent_phones", "dscr_basis"]);
 function practiceToast(text) {
   let t = document.getElementById("practiceToast");
   if (!t) { t = document.createElement("div"); t.id = "practiceToast"; t.setAttribute("role", "status");
@@ -3709,6 +3717,7 @@ function render() {
     for (const k of r.kinds || []) chips.append(el("span", { class: "chip " + k, text: KINDS[k] || k }));
     if (r.absentee) chips.append(el("span", { class: "chip", text: "Absentee" }));
     if (r.senior_exempt) chips.append(el("span", { class: "chip", text: "Senior" }));
+    chips.append(el("span", { "data-dscr": r.id, class: "dscr-slot" }));   // filled by dscrDecorate() for rentals
     const tr = el("tr", { tabindex: "0" },
       el("td", {}, scoreBadge(r.motivation_score)),
       el("td", {}, el("div", { class: "addr", text: r.address_line || "Address unknown" }),
@@ -3723,9 +3732,150 @@ function render() {
     tr.onkeydown = (e) => { if (e.key === "Enter") openDetail(r.id); };
     tb.append(tr);
   }
+  dscrDecorate(state.rows);
 }
 $("prev").onclick = () => { if (state.page > 0) { state.page--; search(); } };
 $("next").onclick = () => { state.page++; search(); };
+
+/* ---------- DSCR loan check (Dec 2026) ----------
+   DSCR lenders qualify a rental on its rent: rent / monthly payment (principal and interest, taxes, insurance, HOA).
+   dscr_basis() (migration 148) gives each property a rent (its own RentCast estimate, else HUD's fair market rent for its ZIP
+   or county and bedroom count) and a price (listing asking price, RentCast value, vendor estimate, or TX/VA appraisal).
+   The payment math runs here, on assumptions the user sees and can change (kept in localStorage "bapDscr").
+   No rent or no bedroom count: nothing is shown rather than a guess. No price: shows the price the rent would support. */
+const DSCR_DEFAULTS = { down: 25, rate: 7.5, term: 30, ti: 1.5 };
+const DSCR_STRONG = 1.25, DSCR_FIT = 1.0;
+function dscrAssume() {
+  let a = {}; try { a = JSON.parse(localStorage.getItem("bapDscr") || "{}") || {}; } catch (e) { a = {}; }
+  const o = { ...DSCR_DEFAULTS };
+  for (const k of Object.keys(DSCR_DEFAULTS)) { const v = Number(a[k]); if (isFinite(v) && v >= 0 && a[k] !== "" && a[k] != null) o[k] = v; }
+  return o;
+}
+function dscrSaveAssume(a) { try { localStorage.setItem("bapDscr", JSON.stringify(a)); } catch (e) { /* ignore */ } }
+// monthly payment on price P: principal and interest on the loan, plus taxes and insurance as a share of price, plus HOA
+function dscrPayment(P, a, hoa = 0) { return pmt(a.rate, a.term, P * (1 - a.down / 100)) + P * a.ti / 1200 + (Number(hoa) || 0); }
+function dscrRatio(rent, P, a, hoa = 0) { const pay = dscrPayment(P, a, hoa); return rent > 0 && pay > 0 ? rent / pay : null; }
+// the highest price whose payment the rent still covers at DSCR 1.0
+function dscrMaxPrice(rent, a, hoa = 0, target = DSCR_FIT) {
+  const per = (1 - a.down / 100) * pmt(a.rate, a.term, 1) + a.ti / 1200;
+  const room = rent / target - (Number(hoa) || 0);
+  return per > 0 && room > 0 ? room / per : null;
+}
+function dscrVerdict(x) {
+  if (x == null) return null;
+  return x >= DSCR_STRONG ? { cls: "ok", label: "Strong DSCR fit" } : x >= DSCR_FIT ? { cls: "fit", label: "Likely DSCR fit" } : { cls: "short", label: "Rent may not cover payment" };
+}
+const moneyK = (v) => !(v > 0) ? "" : v >= 1e6 ? "$" + (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M" : "$" + Math.round(v / 1000) + "K";
+// rentals a DSCR loan is made for: houses, condos/townhomes and (with a whole-property rent) 2-4 units; not land, mobile homes, 5+ units
+function dscrEligible(b) {
+  if (!b || !(Number(b.rent) > 0)) return false;
+  const hud = b.rent_src !== "rentcast";
+  if (hud && !(Number(b.beds) >= 1)) return false;          // HUD rent needs a bedroom count; 0 on a house is usually a blank
+  if (b.ptype === "sfr" || b.ptype === "condo") return true;
+  if (b.ptype === "mf_small") return !hud;                   // HUD's figure is for one unit
+  return b.ptype == null && Number(b.beds) >= 1;              // type not on file, but it has bedrooms
+}
+const dscrCache = new Map();
+async function dscrFetch(ids) {
+  const need = ids.filter((id) => id && !dscrCache.has(id));
+  if (need.length) {
+    const { data, error } = await sb.rpc("dscr_basis", { p_ids: need.slice(0, 300) });
+    if (error) return null;
+    for (const id of need) dscrCache.set(id, null);
+    for (const b of data || []) dscrCache.set(b.property_id, b);
+  }
+  return ids.map((id) => dscrCache.get(id) || null);
+}
+function dscrRentText(b, units) {
+  if (b.rent_src === "rentcast") return "RentCast rent estimate for this property";
+  const where = b.rent_src === "hud_zip" ? "ZIP " + b.zip : (b.rent_area || "the county");
+  return "HUD fair market rent, " + where + ", " + Math.round(b.beds) + " bedroom" + (Math.round(b.beds) === 1 ? "" : "s")
+    + (units ? " per unit, times " + units + " units" : "") + (b.rent_fy ? " (FY" + b.rent_fy + ")" : "")
+    + ". That's a typical area rent, utilities included, so real rent can run lower or higher";
+}
+const DSCR_VALUE_SRC = { asking: "the listing's asking price", rentcast: "RentCast value estimate", estimate: "BAP's value estimate", appraisal: "county appraisal" };
+function dscrChip(b, a) {
+  if (!dscrEligible(b)) return null;
+  const rent = Number(b.rent), P = Number(b.value) > 0 ? Number(b.value) : null;
+  const tip = "DSCR estimate: " + money(rent) + "/mo rent vs the payment at " + a.down + "% down, " + a.rate + "%, " + a.term + " yr. Not a loan offer. Open the lead for details.";
+  if (!P) { const mx = dscrMaxPrice(rent, a); return mx ? el("span", { class: "chip dscr", title: tip, text: "DSCR fits up to " + moneyK(mx) }) : null; }
+  const x = dscrRatio(rent, P, a), v = dscrVerdict(x); if (!v) return null;
+  return el("span", { class: "chip dscr " + v.cls, title: v.label + ". " + tip, text: "DSCR " + x.toFixed(2) + "x" });
+}
+// list rows: add the chip once the rents arrive, without slowing the list down
+async function dscrDecorate(rows) {
+  const ids = rows.map((r) => r.id); if (!ids.length) return;
+  const got = await dscrFetch(ids); if (!got) return;
+  const a = dscrAssume();
+  for (const r of rows) {
+    const holder = document.querySelector('#rows [data-dscr="' + r.id + '"]'); if (!holder) continue;
+    holder.textContent = ""; const c = dscrChip(dscrCache.get(r.id), a); if (c) holder.append(c);
+  }
+}
+// the lead card's "DSCR loan check" panel
+async function renderDscr(id, p, box) {
+  const got = await dscrFetch([id]); const b = got && got[0];
+  box.textContent = "";
+  if (!b || !b.rents && b.rent_src !== "rentcast") return;       // no rent figure at all for this area: say nothing
+  if (["land", "commercial", "other", "apartments", "mobile"].includes(b.ptype)) return;
+  const a = dscrAssume();
+  const multi = b.ptype === "mf_small";
+  const hudRent = (beds) => b.rents && beds != null ? Number(b.rents["r" + Math.min(4, Math.max(0, Math.round(beds)))]) || null : null;
+  const st = { price: Number(b.value) > 0 ? Math.round(Number(b.value)) : "", hoa: "", beds: Number(b.beds) >= 1 ? Math.round(Number(b.beds)) : "", units: "",
+    rent: b.rent_src === "rentcast" ? Math.round(Number(b.rent)) : "" };
+  const num = (v) => { const n = Number(String(v).replace(/[$,\s]/g, "")); return isFinite(n) && n > 0 ? n : null; };
+  const out = el("div", { class: "dscr-out", role: "status" });
+  const field = (label, val, on, hint) => {
+    const i = el("input", { type: "text", inputmode: "decimal", value: val === "" ? "" : String(val), "aria-label": label });
+    i.oninput = () => { on(i.value); calc(); };
+    return el("label", {}, el("span", { text: label }), i, hint ? el("small", { class: "sub", text: hint }) : null);
+  };
+  function rentNow() {
+    if (num(st.rent)) return { rent: num(st.rent), src: st.rentTyped ? "the rent you entered" : dscrRentText(b) };
+    const per = hudRent(num(st.beds));
+    if (!per) return null;
+    if (multi) { const u = num(st.units); return u ? { rent: per * u, src: dscrRentText({ ...b, beds: num(st.beds) }, u) } : null; }
+    return { rent: per, src: dscrRentText({ ...b, beds: num(st.beds) }) };
+  }
+  function calc() {
+    out.textContent = "";
+    const r = rentNow();
+    if (!r) { out.append(el("p", { class: "sub", text: multi ? "Enter the number of units and bedrooms per unit (or the total rent) to check this one." : "Enter the bedrooms (or a monthly rent) to check this one." })); return; }
+    const P = num(st.price), hoa = num(st.hoa) || 0;
+    const mx = dscrMaxPrice(r.rent, a, hoa), strongMx = dscrMaxPrice(r.rent, a, hoa, DSCR_STRONG);
+    if (P) {
+      const x = dscrRatio(r.rent, P, a, hoa), v = dscrVerdict(x), pay = dscrPayment(P, a, hoa);
+      out.append(el("p", { class: "dscr-big" }, el("span", { class: "chip dscr " + v.cls, text: "DSCR " + x.toFixed(2) + "x" }), " " + v.label));
+      out.append(el("p", { text: money(r.rent) + "/mo rent vs " + money(pay) + "/mo payment (principal and interest " + money(pmt(a.rate, a.term, P * (1 - a.down / 100)))
+        + ", taxes and insurance " + money(P * a.ti / 1200) + (hoa ? ", HOA " + money(hoa) : "") + ") on a " + money(P * (1 - a.down / 100)) + " loan." }));
+    } else out.append(el("p", { text: "No price on file for this one, so here's what the rent supports." }));
+    if (mx) out.append(el("p", { text: "Rent of " + money(r.rent) + "/mo covers the payment up to a price of about " + money(mx) + " (DSCR 1.0)"
+      + (strongMx ? ", or " + money(strongMx) + " for a strong 1.25" : "") + "." }));
+    const loan = P ? P * (1 - a.down / 100) : null;
+    if (loan && loan < 75000) out.append(el("p", { class: "sub", text: "Many DSCR lenders set a minimum loan, often $75K or more, so a small loan like this one may not qualify." }));
+    out.append(el("p", { class: "sub", text: "Assumes " + a.down + "% down, a " + a.rate + "% rate, a " + a.term + "-year loan, and taxes plus insurance of "
+      + a.ti + "% of the price a year." }));
+    out.append(el("p", { class: "sub", text: "Rent: " + r.src + ". Price: " + (st.priceTyped ? "the price you entered" : P ? DSCR_VALUE_SRC[b.value_src] || "on file" : "none on file") + "." }));
+  }
+  const setA = (k) => (v) => { const n = Number(v); if (isFinite(n) && v !== "") { a[k] = n; dscrSaveAssume(a); } };
+  const lead = el("div", { class: "dscr-grid" });      // this lead's numbers, always in view
+  lead.append(field("Price ($)", st.price, (v) => { st.price = v; st.priceTyped = true; }, st.price ? null : "None on file"));
+  if (!(Number(b.beds) >= 1) || multi) lead.append(field(multi ? "Bedrooms per unit" : "Bedrooms", st.beds, (v) => { st.beds = v; }));
+  if (multi) lead.append(field("Units", st.units, (v) => { st.units = v; }));
+  lead.append(field("Monthly rent ($)", st.rent, (v) => { st.rent = v; st.rentTyped = true; }, "Blank uses the estimate"),
+    field("HOA ($/mo)", st.hoa, (v) => { st.hoa = v; }, b.ptype === "condo" ? "Condos usually have one" : null));
+  const assume = el("div", { class: "dscr-grid" });    // loan assumptions, saved for every lead
+  assume.append(
+    field("Down payment (%)", a.down, setA("down")),
+    field("Rate (%)", a.rate, setA("rate")),
+    field("Term (years)", a.term, setA("term")),
+    field("Taxes + insurance (% of price a year)", a.ti, setA("ti")));
+  box.append(el("h3", { text: "DSCR loan check" }),
+    el("p", { class: "sub", text: "DSCR lenders qualify a rental on its rent: rent divided by the monthly payment. 1.0 or more is a likely fit, 1.25 or more is strong." }),
+    out, lead, el("details", {}, el("summary", { text: "Change the loan assumptions (saved for every lead)" }), assume),
+    el("p", { class: "sub", text: "An estimate to screen leads, not a loan offer. Lenders use their own appraisal rent, rate and terms." }));
+  calc();
+}
 
 /* ---------- detail ---------- */
 function flashMsg(t) { let m = $("flashMsg"); if (!m) { m = el("div", { id: "flashMsg", class: "mapnote-empty", role: "status", style: "position:fixed;bottom:90px;z-index:40" }); document.body.append(m); }
@@ -3832,6 +3982,7 @@ async function openDetail(id) {
   if (p.county === "Dallas" && p.apn)
     links.append(el("a", { href: "https://www.dallascad.org/AcctDetailRes.aspx?ID=" + encodeURIComponent(p.apn), target: "_blank", rel: "noopener", text: "Dallas appraisal record" }));
   box.append(links);
+  const dp = el("div", { class: "panel dscr-panel", id: "dscrPanel" }); box.append(dp); renderDscr(id, p, dp);
   const pp = el("div", { class: "panel", id: "pipePanel" }); box.append(pp); renderPipePanel(id, pp);
   for (const e of data.events || []) {
     const f = e.facts || {};
