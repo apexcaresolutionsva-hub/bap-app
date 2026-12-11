@@ -295,6 +295,14 @@ select, input, textarea { max-width: 100%; box-sizing: border-box; }
 .layerpanel input { margin-top: 3px; }
 .layerpanel .sw { width: 22px; height: 14px; margin-top: 3px; border-radius: 3px; display: inline-block; }
 .layerpanel .lp-foot { font-size: 12px; color: var(--muted, #667); margin-top: 6px; }
+.layerpanel .lc-sec { border-top: 1px solid var(--line); padding: 7px 0; }
+.layerpanel .lc-sec > b { display: block; margin-bottom: 2px; }
+.layerpanel .lc-sec button { margin-top: 5px; }
+.layerpanel .lc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 6px; }
+.layerpanel .lc-grid label { display: flex; flex-direction: column; gap: 2px; border-top: 0; padding: 0; font-size: 12px; cursor: default; }
+.layerpanel .lc-in, .layerpanel .lc-foot { display: flex; gap: 6px; align-items: center; }
+.layerpanel .lc-foot { margin-top: 6px; flex-wrap: wrap; }
+.layerpanel .lc-sec input[type=number] { width: 64px; margin-top: 0; }
 .toolbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .count { font-size: 20px; font-weight: 700; }
 .count small { font-size: 14px; font-weight: 400; color: var(--muted); margin-left: 6px; }
@@ -549,6 +557,7 @@ tbody tr:last-child td { border-bottom: 0; }
       <div class="map-hint hidden" id="drawHint">Tap the map to outline an area. <button class="primary small" id="drawDone" type="button">Finish</button></div>
       <div class="map-legend" id="mapLegend" aria-label="Lead type colors"></div>
       <div class="layerpanel hidden" id="layerPanel" role="dialog" aria-label="Land layers"></div>
+      <div class="layerpanel hidden" id="lotPanel" role="dialog" aria-label="What can I build here?"></div>
       <div class="map-bottom">
         <span id="mapCount" role="status">Loading map…</span>
         <button class="primary small" id="listBtn" type="button" disabled>Show list</button>
@@ -2366,6 +2375,7 @@ function openGuide() {
     ["Hollow rings and county counts", "A hollow ring is a lead BAP has placed at its zip code or city because the exact address hasn't been matched yet. A white circle with a ~ count is leads BAP can only place in their county; tap it to see them in the list. They all count in filters and the list, and move to an exact pin once matched."],
     ["No filing yet", "Leads with no public filing (no foreclosure, tax, code or probate record), only owner signals such as absentee, out-of-state, senior or company-owned. Pick it under lead type to see just these."],
     ["Land layers", "Turn on water, FEMA flood zones, power lines, pipelines, aerial photos and the last sale on each lot, anywhere in the US. Flood zones show once zoomed in to a few streets; power lines and pipelines once zoomed in to about a county; last sale shows on the lot lines when zoomed in close, where the county or state map publishes it (states that keep sale prices private show the date only). Each property card links to the official FEMA flood map and the federal pipeline map."],
+    ["What can I build here?", "On any property card, or after tapping an empty lot. Shows the lot size and the length of each side, the zoning district where BAP has a zoning map (Hampton Roads, Virginia and Colorado so far), the area left after setbacks in yellow, the biggest building that fits and whether a building size you type fits, plus ground slope, flood zone, power lines, pipelines, wetlands and water. Setbacks, height and coverage are typical figures you can change, not the city's actual rule: confirm with the local planning office. Contour lines and steep ground are also under Land layers."],
     ["Heat map", "Switches pins to a heat layer: brighter areas have more distressed properties. Use it to pick neighborhoods, then switch back to pins to open leads."],
     ["Filters", "Pick a county, lead type, owner signals, auction date, price and minimum score, then tap Show results. With a county picked, Show list searches the whole county, not just the map view."],
     ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you tick several types at once too."],
@@ -2783,7 +2793,7 @@ async function showPointCard(lat, lng, tapped) {
   box.append(el("div", { class: "row2", style: "margin-top:6px" },
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.google.com/maps/search/?api=1&query=" + lat + "," + lng, target: "_blank", rel: "noopener", text: "Google Maps" })));
-  box.append(landLinks(lat + "," + lng));
+  box.append(landLinks(lat + "," + lng), lotCheckBtn(lat, lng, tail ? "Near " + tail : ""));
   if (!tapped) box.append(el("div", { class: "sub", style: "margin-top:6px", text: "Tip: you can also tap any house on the map." }));
   $("mapCount").textContent = "";
   if (d4dPopup) d4dPopup.remove();
@@ -2922,7 +2932,7 @@ async function showAddressCard(q, known, deal) {
     el("a", { href: zillowUrl({ line: a.label || q, lat: a.lat, lng: a.lng }), target: "_blank", rel: "noopener", text: "Zillow" }),
     el("a", { href: "https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=" + a.lat + "," + a.lng, target: "_blank", rel: "noopener", text: "Street View" }),
     el("a", { href: "https://www.redfin.com/search#query=" + encodeURIComponent(a.label || q), target: "_blank", rel: "noopener", text: "Redfin" }));
-  box.append(links, landLinks(a.label || q));
+  box.append(links, landLinks(a.label || q), lotCheckBtn(a.lat, a.lng, a.label || q));
   const msg = el("div", { class: "sub", role: "status" });
   if (hit) {
     const open = el("button", { class: "primary small", type: "button", text: "Open lead" });
@@ -3108,6 +3118,7 @@ $("heatBtn").onclick = () => {
    Aerial photos and water (USGS National Map), flood zones (FEMA), power lines (HIFLD) and pipelines (EIA), plus the last
    sale on each lot from the county or state parcel map. Picture layers load straight from the agency; if a browser can't
    load them, the map-layer function relays the same tiles. Power lines and pipelines come through map-layer as lines. */
+const ELEV_TILES = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&f=image&renderingRule=";
 const LAND = {
   sale: { label: "Last sale on lots", color: "#7a2e0e", help: "Price and how long ago, on the lot lines when zoomed in close, where the county or state map publishes it. States that keep sale prices private show the date only." },
   water: { label: "Water", color: "#4dabf7", kind: "raster", minzoom: 0, maxzoom: 16, credit: "USGS",
@@ -3119,6 +3130,12 @@ const LAND = {
   pipes: { label: "Pipelines", color: "#e03131", kind: "lines", minzoom: 9, credit: "EIA", help: "Major gas and oil pipelines, approximate routes. Zoom in to about a county." },
   sat: { label: "Aerial photos", color: "#5c7a3a", kind: "raster", minzoom: 0, maxzoom: 16, credit: "USGS",
     tiles: "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", help: "Satellite-style photos under the map." },
+  contours: { label: "Contour lines", color: "#8a5a2b", kind: "raster", minzoom: 15, maxzoom: 19, credit: "USGS",
+    tiles: ELEV_TILES + encodeURIComponent(JSON.stringify({ rasterFunction: "Preset 5ft Contour Interval" })),
+    help: "Ground height lines every 5 ft, from USGS elevation data. Zoom in to a block or so." },
+  slope: { label: "Steep ground", color: "linear-gradient(90deg,#2f9e44,#fab005,#e03131)", kind: "raster", minzoom: 13, maxzoom: 18, opacity: 0.45, credit: "USGS",
+    tiles: ELEV_TILES + encodeURIComponent(JSON.stringify({ rasterFunction: "Slope Map" })),
+    help: "Shades the ground by how steep it is, from flat to very steep. The lot check gives the numbers for one lot." },
 };
 const PIPE_COLORS = ["match", ["get", "k"], "gas", "#e03131", "crude", "#8d5524", "products", "#f08c00", "#ae3ec9"];
 let landSet = (() => { try { const v = JSON.parse(localStorage.getItem("bapLand") || "null"); if (Array.isArray(v)) return new Set(v); } catch (e) { /* ignore */ } return new Set(["sale"]); })();
@@ -3154,9 +3171,9 @@ function landBox(b, z) {
 }
 function landProxy(k) { return SUPABASE_URL + "/functions/v1/map-layer?l=" + k + "&z={z}&x={x}&y={y}"; }
 function landBefore(k) {
-  // aerial photos at the bottom, then flood zones, then water, all under the street names; lines under the lot lines
+  // aerial photos at the bottom, then steep ground, flood zones, water and contour lines, all under the street names; lines under the lot lines
   if (LAND[k].kind === "lines") return "lot-lines";
-  const order = ["sat", "flood", "water"], above = order.slice(order.indexOf(k) + 1).map((x) => "land-" + x).find((x) => leadMap.getLayer(x));
+  const order = ["sat", "slope", "flood", "water", "contours"], above = order.slice(order.indexOf(k) + 1).map((x) => "land-" + x).find((x) => leadMap.getLayer(x));
   if (above) return above;
   const sym = (leadMap.getStyle().layers || []).find((l) => l.type === "symbol");
   return sym ? sym.id : "lot-lines";
@@ -3229,6 +3246,7 @@ function landLinks(where) {
 function openLand() {
   const box = $("layerPanel");
   if (!box.classList.contains("hidden")) { closeLand(); return; }
+  if (typeof closeLotCheck === "function" && !$("lotPanel").classList.contains("hidden")) closeLotCheck();
   box.textContent = "";
   const x = el("button", { type: "button", "aria-label": "Close land layers", text: "×" }); x.onclick = closeLand;
   box.append(el("div", { class: "lp-head" }, el("span", { text: "Land layers" }), x));
@@ -3241,11 +3259,403 @@ function openLand() {
     if (k === "sale") sw.textContent = "$K";
     box.append(el("label", {}, cb, sw, el("span", {}, el("b", { text: L.label }), el("span", { class: "help", text: L.help }))));
   }
-  box.append(el("div", { class: "lp-foot", text: "Free public maps from USGS, FEMA, HIFLD and EIA, for the whole US. Power line and pipeline routes are approximate: call 811 before anyone digs. Each property card links to the official FEMA flood map and the federal pipeline map." }));
+  box.append(el("div", { class: "lp-foot", text: "Free public maps from USGS, FEMA, HIFLD and EIA, for the whole US. Contour lines and steep ground come from USGS elevation data. Power line and pipeline routes are approximate: call 811 before anyone digs. Each property card links to the official FEMA flood map and the federal pipeline map." }));
   box.classList.remove("hidden"); $("layersBtn").setAttribute("aria-expanded", "true");
 }
 function closeLand() { $("layerPanel").classList.add("hidden"); $("layersBtn").setAttribute("aria-expanded", "false"); }
 $("layersBtn").onclick = openLand;
+
+/* ---------- lot check (Dec 11 2026): what can be built on a lot, anywhere in the US ----------
+   The lot-check function sends back the lot outline (where BAP has lot lines), the zoning district (where BAP has a zoning
+   map), ground height and slope (USGS), the flood zone (FEMA) and the nearest power line, pipeline, water and wetland.
+   Setbacks, height and coverage here are typical figures for the kind of zoning, which the user can change: BAP has no
+   city's actual rules, and the panel says so. The street side comes from the roads on the map. */
+const ZONE_DEFAULTS = {
+  sf: { name: "single-family", front: 25, side: 7, rear: 20, height: 35, cover: 40 },
+  mf: { name: "multifamily", front: 20, side: 10, rear: 20, height: 45, cover: 50 },
+  com: { name: "commercial", front: 10, side: 0, rear: 10, height: 45, cover: 80 },
+  ind: { name: "industrial", front: 25, side: 10, rear: 10, height: 50, cover: 60 },
+  ag: { name: "farm or rural", front: 50, side: 25, rear: 50, height: 35, cover: 20 },
+  mix: { name: "mixed-use or downtown", front: 0, side: 0, rear: 10, height: 60, cover: 90 },
+  open: { name: "park or open space", front: 25, side: 25, rear: 25, height: 25, cover: 5 },
+};
+// the kind of zoning from a district code and name, like "U-SU-C" (Denver single unit), "A-12" (Virginia Beach apartments)
+function classifyZone(code, desc) {
+  const c = String(code || "").toUpperCase().trim(), d = String(desc || "").toLowerCase(), s = c + " " + d;
+  if (!c && !d) return "sf";
+  if ((/^OS\b|^OS-|\bOS-|open space|\bparks?\b|conservation|preserv|cemetery|recreation/i.test(s)) && !/business|office|industr|commerc|residen/i.test(d)) return "open";
+  if (/^D-|-MX|^MX|\bMX\b|^MU\b|^MU-|mixed|downtown|\bcbd\b|central business/i.test(s)) return "mix";
+  if (/^I-|^I\d|^M-?\d|^IND|^LI\b|industr|manufactur|warehouse/i.test(s)) return "ind";
+  if (/^A-\d\d|^RM|^R-?M\b|^R-?M-|^MF|^MR|-RH-|-TH-|-TU-|-MU-|-RO-|multi|apartment|town ?house|duplex|two[- ]family|two[- ]unit/i.test(s)) return "mf";
+  if (/^C-|^C\d|^B-?\d|^CB|^GB|^NB|^HB|commerc|business|retail|office/i.test(s)) return "com";
+  if (/^A-?\d?\b|^AG|^AR\b|^RA\b|agricult|rural|farm/i.test(s)) return "ag";
+  return "sf";
+}
+function lotPlane(lng0, lat0) {
+  const kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+  return { fwd: (p) => [(p[0] - lng0) * kx, (p[1] - lat0) * ky], back: (q) => [lng0 + q[0] / kx, lat0 + q[1] / ky] };
+}
+// signed area: positive when the outline runs counterclockwise
+function ringArea(r) { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += r[j][0] * r[i][1] - r[i][0] * r[j][1]; return a / 2; }
+function inRings(rings, x, y) {
+  let c = false;
+  for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+function segDist(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+function lineDist(p, pts) { let m = Infinity; for (let i = 1; i < pts.length; i++) m = Math.min(m, segDist(p, pts[i - 1], pts[i])); return m; }
+// the lot's sides: points along the outline joined into one side until the line turns by 10 degrees or more
+function lotEdges(ring) {
+  let p = ring.slice();
+  if (p.length > 1 && p[0][0] === p[p.length - 1][0] && p[0][1] === p[p.length - 1][1]) p.pop();
+  p = p.filter((q, i) => { const r = p[(i + p.length - 1) % p.length]; return Math.hypot(q[0] - r[0], q[1] - r[1]) > 0.05; });
+  const n = p.length;
+  if (n < 3) return [];
+  const ang = (a, b) => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const corner = (i) => { const d = ang(p[i], p[(i + 1) % n]) - ang(p[(i + n - 1) % n], p[i]); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) >= Math.PI / 18; };
+  let s = 0;
+  for (let i = 0; i < n; i++) if (corner(i)) { s = i; break; }
+  const out = []; let cur = [p[s]];
+  for (let k = 1; k <= n; k++) { const i = (s + k) % n; cur.push(p[i]); if (k === n || corner(i)) { out.push(cur); cur = [p[i]]; } }
+  return out.map((pts) => { let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); return { pts, len }; });
+}
+function edgeNormal(e, ccw) {
+  const a = e.pts[0], b = e.pts[e.pts.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, t = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  return ccw ? [t[1], -t[0]] : [-t[1], t[0]];
+}
+function alongEdge(pts, f) {
+  let tot = 0; for (let i = 1; i < pts.length; i++) tot += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  let want = tot * f;
+  for (let i = 1; i < pts.length; i++) {
+    const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (want <= l || i === pts.length - 1) { const t = l ? Math.min(1, want / l) : 0; return [pts[i - 1][0] + t * (pts[i][0] - pts[i - 1][0]), pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1])]; }
+    want -= l;
+  }
+  return pts[0];
+}
+// how far each side is from a road straight out from it (meters, Infinity when none within 60 m); roads are lines in meters
+function roadDists(edges, roads, ccw) {
+  return edges.map((e) => {
+    const n = edgeNormal(e, ccw); let best = Infinity;
+    for (const f of [0.25, 0.5, 0.75]) {
+      const o = alongEdge(e.pts, f);
+      for (const deg of [-25, 0, 25]) {
+        const r = deg * Math.PI / 180, d = [n[0] * Math.cos(r) - n[1] * Math.sin(r), n[0] * Math.sin(r) + n[1] * Math.cos(r)];
+        for (const line of roads) for (let i = 1; i < line.length; i++) {
+          const a = line[i - 1], b = line[i], sx = b[0] - a[0], sy = b[1] - a[1], den = d[0] * sy - d[1] * sx;
+          if (Math.abs(den) < 1e-9) continue;
+          const t = ((a[0] - o[0]) * sy - (a[1] - o[1]) * sx) / den, u = ((a[0] - o[0]) * d[1] - (a[1] - o[1]) * d[0]) / den;
+          if (t > 0.3 && u >= 0 && u <= 1 && t < best) best = t;
+        }
+      }
+    }
+    return best <= 60 ? best : Infinity;
+  });
+}
+// front (street) side, a second street side on a corner lot, rear side and the other sides
+function assignRoles(edges, dists, ccw, front) {
+  const ok = (i) => edges[i].len >= 3;
+  if (front == null) {
+    const near = edges.map((e, i) => i).filter((i) => ok(i) && dists[i] < Infinity);
+    if (near.length) {
+      const m = Math.min(...near.map((i) => dists[i]));
+      front = near.filter((i) => dists[i] <= m + 8).sort((a, b) => edges[a].len - edges[b].len)[0];
+    }
+  }
+  const guessed = front == null;
+  if (guessed) {
+    const long = edges.map((e, i) => i).filter((i) => edges[i].len >= 8);
+    front = (long.length ? long : edges.map((e, i) => i)).sort((a, b) => edges[a].len - edges[b].len)[0];
+  }
+  const nf = edgeNormal(edges[front], ccw);
+  const roles = edges.map((e, i) => {
+    if (i === front) return "front";
+    const n = edgeNormal(e, ccw), dot = n[0] * nf[0] + n[1] * nf[1];
+    if (dot < -0.7) return "rear";
+    return dists[i] <= 30 ? "street" : "side";
+  });
+  return { roles, front, guessed };
+}
+function setbackFor(role, S) {
+  const v = role === "front" ? S.front : role === "rear" ? S.rear : role === "street" ? Math.max(S.side, S.front / 2) : S.side;
+  return Math.max(0, +v || 0) * 0.3048;
+}
+// the buildable part of the lot as a grid lined up with the street side: a cell is buildable when it is inside the lot
+// and at least its setback away from every side
+function buildGrid(rings, edges, roles, S, theta, maxCells) {
+  const c = Math.cos(theta), s = Math.sin(theta), rot = (p) => [p[0] * c + p[1] * s, -p[0] * s + p[1] * c];
+  const R = rings.map((r) => r.map(rot)), E = edges.map((e) => e.pts.map(rot)), sb = roles.map((r) => setbackFor(r, S));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of R) for (const [x, y] of r) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const cell = Math.max(0.3, Math.sqrt((x1 - x0) * (y1 - y0) / (maxCells || 40000)));
+  const nx = Math.max(1, Math.ceil((x1 - x0) / cell)), ny = Math.max(1, Math.ceil((y1 - y0) / cell)), ok = new Uint8Array(nx * ny);
+  let count = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = [x0 + (i + 0.5) * cell, y0 + (j + 0.5) * cell];
+    if (!inRings(R, p[0], p[1])) continue;
+    let good = true;
+    for (let k = 0; k < E.length && good; k++) if (sb[k] > 0 && lineDist(p, E[k]) < sb[k]) good = false;
+    if (good) { ok[j * nx + i] = 1; count++; }
+  }
+  return { nx, ny, cell, ok, x0, y0, theta, count };
+}
+// the biggest rectangle of buildable cells, lined up with the street: { w, h, i, j } in cells (w along the street)
+function largestRect(g) {
+  const h = new Array(g.nx).fill(0); let best = { w: 0, h: 0, i: 0, j: 0 };
+  for (let j = 0; j < g.ny; j++) {
+    for (let i = 0; i < g.nx; i++) h[i] = g.ok[j * g.nx + i] ? h[i] + 1 : 0;
+    const st = [];
+    for (let i = 0; i <= g.nx; i++) {
+      const v = i < g.nx ? h[i] : 0; let start = i;
+      while (st.length && st[st.length - 1][1] >= v) {
+        const [si, sv] = st.pop();
+        if (sv * (i - si) > best.w * best.h) best = { w: i - si, h: sv, i: si, j: j - sv + 1 };
+        start = si;
+      }
+      st.push([start, v]);
+    }
+  }
+  return best;
+}
+// does a W x D ft footprint (W along the street) fit in the buildable cells? Tries it turned too, and puts it nearest
+// the middle of the buildable area
+function fitFootprint(g, W, D) {
+  const nx = g.nx, ny = g.ny, P = new Int32Array((nx + 1) * (ny + 1));
+  let cx = 0, cy = 0, n = 0;
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const bad = g.ok[j * nx + i] ? 0 : 1;
+    if (!bad) { cx += i; cy += j; n++; }
+    P[(j + 1) * (nx + 1) + i + 1] = bad + P[j * (nx + 1) + i + 1] + P[(j + 1) * (nx + 1) + i] - P[j * (nx + 1) + i];
+  }
+  if (!n) return { fits: false };
+  cx /= n; cy /= n;
+  const tryIt = (w, h) => {
+    let best = null;
+    for (let j = 0; j + h <= ny; j++) for (let i = 0; i + w <= nx; i++) {
+      const bad = P[(j + h) * (nx + 1) + i + w] - P[j * (nx + 1) + i + w] - P[(j + h) * (nx + 1) + i] + P[j * (nx + 1) + i];
+      if (bad) continue;
+      const d = (i + w / 2 - 0.5 - cx) ** 2 + (j + h / 2 - 0.5 - cy) ** 2;
+      if (!best || d < best.d) best = { i, j, w, h, d };
+    }
+    return best;
+  };
+  const cw = Math.max(1, Math.ceil(W * 0.3048 / g.cell - 1e-9)), ch = Math.max(1, Math.ceil(D * 0.3048 / g.cell - 1e-9));
+  const a = tryIt(cw, ch); if (a) return { fits: true, turned: false, ...a };
+  const b = cw === ch ? null : tryIt(ch, cw); if (b) return { fits: true, turned: true, ...b };
+  return { fits: false };
+}
+// a rectangle of grid cells back to a map outline
+function gridRect(g, plane, i, j, w, h) {
+  const c = Math.cos(g.theta), s = Math.sin(g.theta), un = (x, y) => plane.back([x * c - y * s, x * s + y * c]);
+  const xa = g.x0 + i * g.cell, ya = g.y0 + j * g.cell, xb = xa + w * g.cell, yb = ya + h * g.cell;
+  const r = [un(xa, ya), un(xb, ya), un(xb, yb), un(xa, yb)]; r.push(r[0]);
+  return r;
+}
+function gridRuns(g, plane) {
+  const out = [];
+  for (let j = 0; j < g.ny; j++) {
+    let i = 0;
+    while (i < g.nx) {
+      if (!g.ok[j * g.nx + i]) { i++; continue; }
+      let k = i; while (k < g.nx && g.ok[j * g.nx + k]) k++;
+      out.push({ type: "Feature", properties: { k: "build" }, geometry: { type: "Polygon", coordinates: [gridRect(g, plane, i, j, k - i, 1)] } });
+      i = k;
+    }
+  }
+  return out;
+}
+const ft = (m) => Math.round(m / 0.3048);
+const sqft = (m2) => Math.round(m2 * 10.7639);
+function fmtSqft(n) { return Math.round(n).toLocaleString("en-US") + " sq ft"; }
+function fmtAcres(n) { const a = n / 43560; return a >= 10 ? a.toFixed(1) : a.toFixed(2); }
+
+let lotState = null;
+function lotRoads(plane) {
+  const out = [];
+  try {
+    for (const f of leadMap.querySourceFeatures("openmaptiles", { sourceLayer: "transportation" })) {
+      const cl = f.properties && f.properties.class;
+      if (/^(service|track|path|rail|transit|ferry|aerialway|bridleway|cycleway|footway|pier|busway)$/.test(cl || "")) continue;
+      const g = f.geometry; if (!g) continue;
+      const lines = g.type === "LineString" ? [g.coordinates] : g.type === "MultiLineString" ? g.coordinates : [];
+      for (const l of lines) out.push(l.map((p) => plane.fwd(p)));
+    }
+  } catch (e) { /* no road data: the street side is a guess the user can turn */ }
+  return out;
+}
+function lotLayers(fc) {
+  if (!leadMap) return;
+  if (leadMap.getSource("lotchk")) { leadMap.getSource("lotchk").setData(fc); return; }
+  leadMap.addSource("lotchk", { type: "geojson", data: fc });
+  leadMap.addLayer({ id: "lotchk-build", type: "fill", source: "lotchk", filter: ["==", ["get", "k"], "build"], paint: { "fill-color": "#ffd43b", "fill-opacity": 0.45 } });
+  leadMap.addLayer({ id: "lotchk-foot", type: "fill", source: "lotchk", filter: ["==", ["get", "k"], "foot"], paint: { "fill-color": "#1c7ed6", "fill-opacity": 0.55 } });
+  leadMap.addLayer({ id: "lotchk-foot-line", type: "line", source: "lotchk", filter: ["==", ["get", "k"], "foot"], paint: { "line-color": "#1864ab", "line-width": 2 } });
+  leadMap.addLayer({ id: "lotchk-lot", type: "line", source: "lotchk", filter: ["==", ["get", "k"], "lot"], paint: { "line-color": "#7048e8", "line-width": 3 } });
+  leadMap.addLayer({ id: "lotchk-len", type: "symbol", source: "lotchk", filter: ["==", ["get", "k"], "len"],
+    layout: { "text-field": ["get", "t"], "text-size": 12, "text-font": ["Noto Sans Bold"], "text-allow-overlap": true },
+    paint: { "text-color": "#5f3dc4", "text-halo-color": "#fff", "text-halo-width": 2 } });
+}
+function clearLotLayers() { if (leadMap && leadMap.getSource("lotchk")) leadMap.getSource("lotchk").setData({ type: "FeatureCollection", features: [] }); }
+function closeLotCheck() { $("lotPanel").classList.add("hidden"); clearLotLayers(); lotState = null; }
+async function openLotCheck(lat, lng, label) {
+  closeLand();
+  if (d4dPopup) d4dPopup.remove();
+  const box = $("lotPanel");
+  box.textContent = "";
+  const x = el("button", { type: "button", "aria-label": "Close lot check", text: "×" }); x.onclick = closeLotCheck;
+  box.append(el("div", { class: "lp-head" }, el("span", { text: "What can I build here?" }), x));
+  if (label) box.append(el("div", { class: "sub", text: label }));
+  const body = el("div", { role: "status", text: "Checking the lot lines, zoning, ground slope, flood zone, power lines, pipelines and water…" });
+  box.append(body);
+  box.classList.remove("hidden");
+  clearLotLayers();
+  const me = lotState = { lat, lng, label };
+  let r;
+  try {
+    const res = await fetch(SUPABASE_URL + "/functions/v1/lot-check?lat=" + (+lat).toFixed(6) + "&lng=" + (+lng).toFixed(6));
+    r = await res.json();
+    if (!res.ok || !r || r.error) throw new Error((r && r.error) || "HTTP " + res.status);
+  } catch (e) {
+    if (lotState !== me) return;
+    body.textContent = "Couldn't check this lot just now. ";
+    const again = el("button", { class: "small", type: "button", text: "Try again" }); again.onclick = () => openLotCheck(lat, lng, label);
+    body.append(again);
+    return;
+  }
+  if (lotState !== me) return;
+  me.r = r;
+  const cls = r.zoning ? classifyZone(r.zoning.code, r.zoning.desc) : "sf";
+  me.cls = cls;
+  me.S = { ...ZONE_DEFAULTS[cls] };
+  me.W = 40; me.D = 30;
+  if (r.lot && r.lot.rings && r.lot.rings.length) {
+    const plane = lotPlane(lng, lat);
+    const rings = r.lot.rings.map((ring) => ring.map((p) => plane.fwd(p)));
+    const outer = rings.slice().sort((a, b) => Math.abs(ringArea(b)) - Math.abs(ringArea(a)))[0];
+    me.plane = plane; me.rings = rings; me.ccw = ringArea(outer) > 0; me.edges = lotEdges(outer);
+    let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+    for (const ring of r.lot.rings) for (const [a, b] of ring) { w = Math.min(w, a); e = Math.max(e, a); s = Math.min(s, b); n = Math.max(n, b); }
+    me.dists = me.edges.map(() => Infinity);
+    leadMap.fitBounds([[w, s], [e, n]], { padding: 60, maxZoom: 19, duration: 0 });
+    // the roads load with the map tiles; the street side is found once they're in (or after a few seconds, whichever is first)
+    let done = false;
+    const roads = () => { if (done || lotState !== me) return; done = true; me.dists = roadDists(me.edges, lotRoads(plane), me.ccw); if (!me.turned) me.front = null; renderLot(); };
+    leadMap.once("idle", roads); setTimeout(roads, 3000);
+  }
+  renderLot();
+}
+function lotHazards(r) {
+  const out = [];
+  if (r.flood && r.flood.high) out.push((r.flood.zones.length > 1 ? "Partly in" : "In") + " a FEMA high-risk flood zone (" + r.flood.zones.join(", ") + "). Flood insurance is usually required with a loan.");
+  else if (r.flood && r.flood.moderate) out.push("Moderate flood risk area (" + r.flood.zones.join(", ") + ").");
+  if (r.terrain && r.terrain.slope_max > 15) out.push("Steep ground: slope up to " + r.terrain.slope_max + "%" + (r.terrain.steep_share ? ", " + r.terrain.steep_share + "% of the " + (r.lot ? "lot" : "area") + " steeper than 15%" : "") + ".");
+  if (r.power && r.power.ft != null && r.power.ft <= 500) out.push("Power line " + (r.power.ft ? r.power.ft.toLocaleString("en-US") + " ft away" : "crosses the lot") + (r.power.kv ? " (" + r.power.kv + " kV)" : "") + ".");
+  if (r.pipes && r.pipes.ft != null) out.push((r.pipes.kind ? r.pipes.kind[0].toUpperCase() + r.pipes.kind.slice(1) + " pipeline " : "Pipeline ") + (r.pipes.ft ? r.pipes.ft.toLocaleString("en-US") + " ft away" : "crosses the lot") + " (approximate route).");
+  if (r.wetland && r.wetland.ft != null) out.push(r.wetland.ft ? "Wetland " + r.wetland.ft.toLocaleString("en-US") + " ft away." : "Wetland on the lot (federal wetland map).");
+  if (r.water && r.water.ft != null && r.water.ft <= 100) out.push((r.water.what ? r.water.what[0].toUpperCase() + r.water.what.slice(1) : "Water") + (r.water.ft ? " " + r.water.ft + " ft away" : " on the lot") + ".");
+  return out;
+}
+function renderLot() {
+  const me = lotState; if (!me || !me.r) return;
+  const r = me.r, box = $("lotPanel");
+  while (box.children.length > (me.label ? 2 : 1)) box.lastChild.remove();
+  const sec = (title, ...kids) => el("div", { class: "lc-sec" }, el("b", { text: title }), ...kids);
+  const line = (t) => el("div", { text: t });
+  const feats = [];
+  let g = null, lotSqft = r.lot ? r.lot.sqft : 0;
+  // the lot
+  if (r.lot && me.edges && me.edges.length) {
+    const ro = assignRoles(me.edges, me.dists, me.ccw, me.front);
+    me.front = ro.front; me.roles = ro.roles;
+    const sides = me.edges.map((e, i) => ({ e, i })).filter((x) => x.e.len >= 0.9);
+    const lotSec = sec("Lot", line(fmtSqft(lotSqft) + " (" + fmtAcres(lotSqft) + " acres)"),
+      line("Sides: " + sides.map((x) => ft(x.e.len) + " ft" + (ro.roles[x.i] === "front" ? " (street)" : ro.roles[x.i] === "street" ? " (side street)" : "")).join(", ")));
+    const turn = el("button", { class: "small", type: "button", text: "Street side is wrong? Turn it" });
+    turn.onclick = () => { const n = me.edges.length; let f = me.front; for (let k = 0; k < n; k++) { f = (f + 1) % n; if (me.edges[f].len >= 3) break; } me.front = f; me.turned = true; renderLot(); };
+    if (ro.guessed) lotSec.append(el("div", { class: "sub", text: "Couldn't find the street on the map, so the street side is a guess." }));
+    lotSec.append(turn);
+    box.append(lotSec);
+    for (const ring of r.lot.rings) feats.push({ type: "Feature", properties: { k: "lot" }, geometry: { type: "LineString", coordinates: ring } });
+    for (const x of sides) if (x.e.len >= 1.5) {
+      const m = me.plane.back(alongEdge(x.e.pts, 0.5)), role = ro.roles[x.i];
+      feats.push({ type: "Feature", properties: { k: "len", t: ft(x.e.len) + " ft" + (role === "front" ? "\n(street)" : "") }, geometry: { type: "Point", coordinates: m } });
+    }
+    const fe = me.edges[ro.front], a = fe.pts[0], b = fe.pts[fe.pts.length - 1];
+    g = buildGrid(me.rings, me.edges, ro.roles, me.S, Math.atan2(b[1] - a[1], b[0] - a[0]), 40000);
+  } else if (r.big_tract) {
+    box.append(sec("Lot", line("This is a very large tract (over about 1,000 acres), so BAP checked the land around this spot only.")));
+  } else {
+    box.append(sec("Lot", line("BAP has no lot lines here yet, so this checks the ground around this spot. The county's parcel map has the exact lot.")));
+  }
+  // zoning and the figures used
+  const z = r.zoning, D = ZONE_DEFAULTS[me.cls];
+  const zSec = sec("Zoning", line(z ? z.code + (z.desc && z.desc !== z.code ? " (" + z.desc + ")" : "") + ", from the city or county zoning map." : "BAP has no zoning map for this area yet."),
+    el("div", { class: "sub", text: "Figures below are typical for " + D.name + " zoning, not this city's rule. Change them to match the local code." }));
+  const inputs = el("div", { class: "lc-grid" });
+  const num = (key, lab, unit) => {
+    const i = el("input", { type: "number", min: "0", step: "1", inputmode: "numeric", value: String(me.S[key]), "aria-label": lab });
+    i.onchange = () => { const v = Math.max(0, +i.value || 0); me.S[key] = key === "cover" ? Math.min(100, v) : v; renderLot(); };
+    inputs.append(el("label", {}, el("span", { text: lab }), el("span", { class: "lc-in" }, i, el("span", { text: unit }))));
+  };
+  num("front", "Front setback", "ft"); num("side", "Side setback", "ft"); num("rear", "Rear setback", "ft"); num("height", "Max height", "ft"); num("cover", "Max lot coverage", "%");
+  zSec.append(inputs);
+  // what fits
+  const fitSec = sec("What fits");
+  if (g) {
+    const area = sqft(g.count * g.cell * g.cell), big = largestRect(g), cap = lotSqft * me.S.cover / 100;
+    feats.push(...gridRuns(g, me.plane));
+    fitSec.append(line("Buildable area after setbacks: " + fmtSqft(area) + " (yellow on the map)."));
+    if (big.w && big.h) fitSec.append(line("Biggest rectangle: " + ft(big.w * g.cell) + " ft wide by " + ft(big.h * g.cell) + " ft deep."));
+    fitSec.append(line("Coverage limit: " + fmtSqft(cap) + " of footprint at " + me.S.cover + "%. Height " + me.S.height + " ft, about " + Math.max(1, Math.floor(me.S.height / 11)) + " stories."));
+    const wI = el("input", { type: "number", min: "1", step: "1", value: String(me.W), "aria-label": "Building width in feet" });
+    const dI = el("input", { type: "number", min: "1", step: "1", value: String(me.D), "aria-label": "Building depth in feet" });
+    wI.onchange = () => { me.W = Math.max(1, +wI.value || 1); renderLot(); };
+    dI.onchange = () => { me.D = Math.max(1, +dI.value || 1); renderLot(); };
+    fitSec.append(el("div", { class: "lc-foot" }, el("span", { text: "Try a building" }), wI, el("span", { text: "by" }), dI, el("span", { text: "ft" })));
+    const fit = fitFootprint(g, me.W, me.D), fa = me.W * me.D;
+    if (fit.fits) {
+      feats.push({ type: "Feature", properties: { k: "foot" }, geometry: { type: "Polygon", coordinates: [gridRect(g, me.plane, fit.i, fit.j, fit.w, fit.h)] } });
+      fitSec.append(line(fa > cap ? "It fits inside the setbacks, but " + fmtSqft(fa) + " is over the " + me.S.cover + "% coverage limit." : "It fits" + (fit.turned ? " turned sideways" : "") + " (blue on the map). " + Math.round(fa / lotSqft * 100) + "% lot coverage."));
+    } else fitSec.append(line("It doesn't fit inside the setbacks. Try a smaller building or smaller setbacks."));
+  } else {
+    fitSec.append(el("div", { class: "sub", text: "Type the lot's size to see what fits." }));
+    const wI = el("input", { type: "number", min: "1", step: "1", value: me.tw || "", placeholder: "width", "aria-label": "Lot width along the street in feet" });
+    const dI = el("input", { type: "number", min: "1", step: "1", value: me.td || "", placeholder: "depth", "aria-label": "Lot depth in feet" });
+    const go = () => { me.tw = +wI.value || 0; me.td = +dI.value || 0; renderLot(); };
+    wI.onchange = go; dI.onchange = go;
+    fitSec.append(el("div", { class: "lc-foot" }, el("span", { text: "Lot" }), wI, el("span", { text: "by" }), dI, el("span", { text: "ft" })));
+    if (me.tw > 0 && me.td > 0) {
+      const bw = me.tw - 2 * me.S.side, bd = me.td - me.S.front - me.S.rear, lotA = me.tw * me.td, cap = lotA * me.S.cover / 100;
+      if (bw > 0 && bd > 0) fitSec.append(line("Buildable after setbacks: " + Math.round(bw) + " by " + Math.round(bd) + " ft, " + fmtSqft(bw * bd) + ". Coverage limit " + fmtSqft(cap) + " at " + me.S.cover + "%."));
+      else fitSec.append(line("Nothing is left after these setbacks."));
+    }
+  }
+  box.append(zSec, fitSec);
+  // ground and hazards
+  const t = r.terrain;
+  if (t) box.append(sec("Ground", line(t.relief_ft != null ? t.relief_ft + " ft of rise and fall, slope up to " + t.slope_max + "%" + (t.slope_max > 15 ? " (steep)" : "") + "." : "No ground height data here.")));
+  const hz = lotHazards(r);
+  const miss = (r.missing || []).filter((k) => k !== "lot" || !r.lot);
+  const names = { lot: "lot lines", zoning: "zoning", terrain: "ground height", flood: "flood zone", power: "power lines", pipes: "pipelines", water: "water", wetland: "wetlands" };
+  const checked = ["flood", "terrain", "power", "pipes", "wetland", "water"].filter((k) => !miss.includes(k)).map((k) => k === "terrain" ? "steep ground" : names[k]);
+  box.append(sec("Hazards" + (hz.length ? ": " + hz.length + " flagged" : ""), ...(hz.length ? hz.map(line)
+    : [line(checked.length ? "Nothing flagged for " + checked.join(", ").replace(/, ([^,]*)$/, " or $1") + "." : "Couldn't check hazards just now.")])));
+  if (miss.length) box.append(el("div", { class: "sub", text: "Couldn't check " + miss.map((k) => names[k] || k).join(", ") + " just now." }));
+  box.append(el("div", { class: "lp-foot", text: "Local zoning decides what you can really build: setbacks, height, coverage, corner and easement rules, and whether a use is allowed. Confirm with the city or county planning office before you buy or build. Data: county lot lines, city and county zoning maps, USGS, FEMA, HIFLD, EIA, US Fish and Wildlife." }));
+  lotLayers({ type: "FeatureCollection", features: feats });
+}
+function lotCheckBtn(lat, lng, label) {
+  const b = el("button", { class: "small", type: "button", text: "What can I build here?" });
+  b.onclick = () => openLotCheck(lat, lng, label);
+  return el("div", { class: "row2", style: "margin-top:6px" }, b);
+}
 
 /* ---------- search ---------- */
 let NEAREST_OK = true;   // server sorts by distance once lead_search takes p_cx/p_cy (migration 075); else falls back to score
