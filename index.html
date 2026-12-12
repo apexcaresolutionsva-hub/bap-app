@@ -515,6 +515,17 @@ tbody tr:last-child td { border-bottom: 0; }
     <h2>Bedrooms</h2>
     <p class="hint">For sober living, co-living, group homes and house hacking. Bedroom counts come from county records, which most counties outside Texas don't publish yet. For a bedroom search anywhere in the US, use Nationwide leads on the map.</p>
     <select id="fBeds"><option value="">Any</option><option value="2">2+ bedrooms</option><option value="3">3+ bedrooms</option><option value="4">4+ bedrooms</option><option value="5">5+ bedrooms</option><option value="6">6+ bedrooms</option></select>
+    <h2>Lot size</h2>
+    <p class="hint">In acres. Lot sizes come from county and state parcel maps, so only homes whose lot size is known match. Applies to the list, not the map pins.</p>
+    <div class="row2"><input id="fAcMin" type="number" min="0" step="0.25" inputmode="decimal" placeholder="Min acres" aria-label="Smallest lot in acres" style="width:48%">
+      <input id="fAcMax" type="number" min="0" step="0.25" inputmode="decimal" placeholder="Max acres" aria-label="Largest lot in acres" style="width:48%"></div>
+    <h2>Flood zone</h2>
+    <p class="hint">From FEMA's flood map. Lots not checked yet stay in the list unless you pick "Only lots checked and clear". Applies to the list, not the map pins.</p>
+    <select id="fFlood"><option value="">Any</option><option value="exclude_high">Leave out lots in the 100-year floodplain</option>
+      <option value="exclude_any">Also leave out lots with any part in it</option><option value="checked_clear">Only lots checked and clear</option></select>
+    <h2>Leave out counties</h2>
+    <p class="hint">County names separated by commas, for example Dallas, Tarrant. Applies to the list, not the map pins.</p>
+    <input id="fExCounties" type="text" placeholder="e.g. Dallas" aria-label="Counties to leave out">
     <h2>Auction date</h2>
     <select id="fSale">
       <option value="">Any time</option><option value="14">Within 14 days</option>
@@ -581,7 +592,7 @@ tbody tr:last-child td { border-bottom: 0; }
       <label for="sort" class="sub">Sort by</label>
       <select id="sort" class="ghost">
         <option value="score">Highest score</option><option value="sale">Soonest auction</option>
-        <option value="value">Highest value</option><option value="newest">Newest signal</option><option value="nearest">Nearest to map center</option>
+        <option value="value">Highest value</option><option value="newest">Newest signal</option><option value="nearest">Nearest to map center</option><option value="acres">Largest lot</option>
       </select>
       <button class="ghost" id="csv" type="button">Download CSV</button>
     </div>
@@ -1660,6 +1671,8 @@ function ptypeSel() {   // [] = any type; otherwise the picked types plus 'unkno
 function filters() {
   return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: checked("fFlags"),
     sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(), beds: $("fBeds") ? (+$("fBeds").value || 0) : 0,
+    acMin: $("fAcMin") ? (+$("fAcMin").value || 0) : 0, acMax: $("fAcMax") ? (+$("fAcMax").value || 0) : 0,
+    flood: $("fFlood") ? $("fFlood").value : "", exCounties: $("fExCounties") ? $("fExCounties").value.split(",").map((c) => c.trim().replace(/ county$/i, "")).filter(Boolean) : [],
     area: (typeof drawArea !== "undefined" && drawArea) ? drawArea : null };
 }
 function applyFilters(f) {
@@ -1667,6 +1680,8 @@ function applyFilters(f) {
     $(box).querySelectorAll("input").forEach((i) => { i.checked = (vals || []).includes(i.value); });
   if (window.renderCountyChips) renderCountyChips();
   $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet; if ($("fBeds")) $("fBeds").value = f.beds ? String(f.beds) : "";
+  if ($("fAcMin")) $("fAcMin").value = f.acMin ? String(f.acMin) : ""; if ($("fAcMax")) $("fAcMax").value = f.acMax ? String(f.acMax) : "";
+  if ($("fFlood")) $("fFlood").value = f.flood || ""; if ($("fExCounties")) $("fExCounties").value = (f.exCounties || []).join(", ");
   if ($("fPtypes")) { const pts = f.ptypes || []; $("fPtypes").querySelectorAll('input[data-f="ptype"]').forEach((i) => { i.checked = pts.includes(i.value); });
     if ($("fPtypeUnknown")) $("fPtypeUnknown").checked = !pts.length || pts.includes("unknown"); }
   if (typeof drawArea !== "undefined") { drawArea = f.area || null; drawing = null; redrawArea(); setDrawUi(); } $("fScore").value = f.score || 0; $("fScoreVal").textContent = f.score || 0;
@@ -2099,7 +2114,7 @@ const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", t
   code_violation: "#2a78d6", unsafe_structure: "#9a3412", land_purchase: "#15803d", bank_owned: "#b91c1c", land_bank: "#4d7c0f", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
-const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
+const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || f.acMin || f.acMax || f.flood || (f.exCounties && f.exCounties.length) || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
 function mapArgs(f) {
   const b = leadMap.getBounds();
   return { p_west: b.getWest(), p_south: b.getSouth(), p_east: b.getEast(), p_north: b.getNorth(), p_zoom: Math.round(leadMap.getZoom()),
@@ -3694,7 +3709,9 @@ function rpcArgs(f, limit, offset) {
     ...(leadMap && mapReady && listOpen && !f.counties.length ? (({ p_west, p_south, p_east, p_north }) => ({ p_west, p_south, p_east, p_north }))(mapArgs(f)) : {}),
     ...(f.sort === "nearest" && leadMap && mapReady ? { p_sort: "score", ...(NEAREST_OK ? { p_sort: "nearest", p_cx: leadMap.getCenter().lng, p_cy: leadMap.getCenter().lat } : {}) } : {}),
     p_area: (typeof drawArea !== "undefined" && drawArea) ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}),
+    ...(f.acMin > 0 ? { p_acres_min: f.acMin } : {}), ...(f.acMax > 0 ? { p_acres_max: f.acMax } : {}),
+    ...(f.flood ? { p_flood: f.flood } : {}), ...(f.exCounties && f.exCounties.length ? { p_exclude_counties: f.exCounties } : {}) };
 }
 async function search() {
   const f = filters();
@@ -3740,7 +3757,9 @@ function render() {
     const tr = el("tr", { tabindex: "0" },
       el("td", {}, scoreBadge(r.motivation_score)),
       el("td", {}, el("div", { class: "addr", text: r.address_line || "Address unknown" }),
-        el("div", { class: "sub", text: [[r.city, r.zip].filter(Boolean).join(" "), r.county + " County"].filter(Boolean).join(", ") })),
+        el("div", { class: "sub", text: [[r.city, r.zip].filter(Boolean).join(" "), r.county + " County"].filter(Boolean).join(", ") }),
+        (r.lot_acres != null || r.flood_zones != null) ? el("div", { class: "sub", text: [r.lot_acres != null ? (Number(r.lot_acres) >= 10 ? Math.round(r.lot_acres) : Number(r.lot_acres).toFixed(2)) + " acres" : "",
+          r.flood_zones == null ? "" : !r.flood_zones.length ? "no FEMA flood map" : r.flood_high ? "in 100-year floodplain" : "flood zone " + r.flood_zones.join(", ")].filter(Boolean).join(" · ") }) : null),
       el("td", {}, el("div", { text: title(r.owner_name) || "Not on file" }),
         r.out_of_state ? el("div", { class: "sub", text: "Lives out of state" }) : null),
       el("td", {}, chips),
