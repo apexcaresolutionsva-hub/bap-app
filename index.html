@@ -110,6 +110,10 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .hist time { display: block; font-size: 12px; color: var(--muted); }
 .grid4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-bottom: 10px; }
 .grid4 input, .grid4 select { width: 100%; }
+table.kv { border-collapse: collapse; width: 100%; margin: 8px 0; }
+table.kv th { text-align: left; vertical-align: top; padding: 6px 10px 6px 0; width: 34%; font-weight: 600; }
+table.kv td { padding: 6px 0; border-top: 1px solid var(--line); }
+table.kv th { border-top: 1px solid var(--line); }
 .mao { font-size: 22px; font-weight: 700; margin: 4px 0 10px; }
 input[data-est] { font-style: italic; border-style: dashed; }
 .ctr { border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
@@ -557,6 +561,7 @@ tbody tr:last-child td { border-bottom: 0; }
         <button class="mapbtn" id="drawBtn" type="button">Draw area</button>
         <button class="mapbtn" id="heatBtn" type="button" aria-pressed="false">Heat map</button>
         <button class="mapbtn" id="layersBtn" type="button" aria-expanded="false" aria-controls="layerPanel" title="Water, flood zones, power lines, pipelines, aerial photos and last sale on lots">Land layers</button>
+        <button class="mapbtn" id="addrBtn" type="button" title="Add a home that isn't on BAP's lists, like an auction listing">Add by address</button>
         <button class="mapbtn" id="natBtn" type="button" title="Pre-foreclosure, auction, probate and more for any US area">Nationwide leads</button>
         <button class="mapbtn" id="guideBtn" type="button" aria-label="How BAP works">? Guide</button>
         </div>
@@ -826,6 +831,7 @@ function practiceLinkPreview(href) {
 function openExternal(url) { if (PRACTICE) practiceLinkPreview(url); else location.href = url; }
 const PRACTICE_SAMPLES = {
   valuation: () => ({ data: { value: 185000, low: 171000, high: 199000, rent: 1650, rent_low: 1500, rent_high: 1800, at: new Date().toISOString(), cached: false, practice: true }, error: null }),
+  "address-lookup": () => ({ data: { practice: true }, error: null }),
   "ai-analysis": () => ({ data: { price: null, at: new Date().toISOString(), result: {
     verdict: "pursue", headline: "Practice sample: solid flip if repairs stay near $35k",
     motivation: "Sample: tax-delinquent 3 years and absentee owner, so likely motivated.",
@@ -1860,9 +1866,82 @@ async function showLenderMatches(leadId, last, box) {
   box.append(el("p", { class: "sub", text: "Tip: open the Lender packet (PDF), save it, and attach it to the email." }));
 }
 
+// add a property by its address (an auction listing, a tip, a drive-by): BAP looks up the free county record, lot and
+// flood zone (address-lookup function, migration 153), shows where each fact came from, then adds it with where you found it
+const ADDR_LABELS = { apn: "Parcel id", owner: "Owner", mail: "Mailing address", value: "Assessed value", land_value: "Land value",
+  impr_value: "Building value", taxes: "Last year's taxes", year_built: "Year built", lot_sqft: "Lot size", sale_price: "Last sale price",
+  sale_date: "Last deed date", use: "Use", municipality: "Town" };
+function addrFieldText(k, f, all) {
+  const v = f.value;
+  if (["value", "land_value", "impr_value", "taxes", "sale_price"].includes(k)) return money(v) + (k === "sale_price" && Number(v) < 100 ? " (nominal, not a market sale)" : "");
+  if (k === "lot_sqft") return Number(v).toLocaleString("en-US") + " sq ft (" + (Number(v) / 43560).toFixed(2) + " acres)";
+  if (k === "mail") return [v, all.mail_city && all.mail_city.value, all.mail_state && all.mail_state.value, all.mail_zip && all.mail_zip.value].filter(Boolean).join(", ");
+  return String(v);
+}
+function addByAddress(box) {
+  const q = el("input", { id: "addrQ", placeholder: "e.g. 42 E Mill Creek Rd, Eastampton, NJ 08060", autocomplete: "off", "aria-label": "Street address, city, state and ZIP" });
+  const where = el("input", { id: "addrWhere", placeholder: "e.g. GovDeals auction, a neighbor's tip", "aria-label": "Where you found it" });
+  const look = el("button", { class: "primary small", type: "button", text: "Look it up" });
+  const msg = el("p", { class: "sub", role: "status" });
+  const out = el("div", { id: "addrOut" });
+  box.append(el("h4", { style: "margin:4px 0 4px", text: "Add by address" }),
+    el("p", { class: "sub", text: "For a home that isn't on BAP's lists, like an auction listing. BAP looks up the free county record, lot size and FEMA flood zone, and shows where each one came from. Free; nothing is added until you say so." }),
+    el("label", {}, "Address", q), el("div", { class: "row2", style: "margin-top:8px" }, look), msg, out);
+  const run = async () => {
+    const text = q.value.trim(); out.textContent = "";
+    if (!/\d/.test(text) || text.length < 8) { msg.textContent = "Enter the street address with its city and state, or its ZIP."; return; }
+    look.disabled = true; msg.textContent = "Looking up the county record…";
+    const r = await sb.functions.invoke("address-lookup", { body: { task: "lookup", q: text } });
+    look.disabled = false;
+    let d = r.data;
+    if (!d && r.error) { d = { error: r.error.message }; try { d = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+    if (!d || d.error) { msg.textContent = "Couldn't look it up: " + ((d && d.error) || "no answer"); return; }
+    if (d.practice) { msg.textContent = "Practice mode: a real lookup shows the county record, lot and flood zone."; return; }
+    if (!d.address) { msg.textContent = (d.gaps && d.gaps[0]) || "That address wasn't found. Check the spelling and add the state."; return; }
+    msg.textContent = d.found ? "Found the county record." : "Found the place, but no county record.";
+    addrResult(out, d, text, where);
+  };
+  look.onclick = run;
+  q.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); run(); } };
+}
+function addrResult(out, d, text, where) {
+  const a = d.address, f = d.fields || {};
+  const rows = el("table", { class: "kv" });
+  const add = (label, value, src) => rows.append(el("tr", {}, el("th", { text: label }), el("td", {}, el("div", { text: value }), src ? el("div", { class: "sub", text: src }) : null)));
+  add("Address", [a.line, a.city, a.state, a.zip].filter(Boolean).join(", "), [a.county ? a.county + " County" : null, d.geocoded_by].filter(Boolean).join(" · "));
+  for (const k of Object.keys(ADDR_LABELS)) if (f[k] && f[k].value != null && f[k].value !== "") add(ADDR_LABELS[k], addrFieldText(k, f[k], f), f[k].source);
+  if (d.property_type) add("Type", d.property_type, null);
+  const fl = d.flood;
+  if (fl) add("Flood zone", fl.zones && fl.zones.length ? fl.zones.join(", ") + (fl.high_risk ? " (high risk: 100-year floodplain)" : fl.part_high_risk ? " (part of the lot is high risk)" : " (not high risk)") : fl.zones ? "No FEMA map here" : "FEMA didn't answer", fl.source);
+  out.append(rows);
+  if (d.gaps && d.gaps.length) out.append(el("p", { class: "sub", text: "Not on the record: " + d.gaps.join(" ") }));
+  if (d.zillow && d.zillow.link) out.append(el("p", { class: "sub" }, el("a", { href: d.zillow.link, target: "_blank", rel: "noopener", text: "See it on Zillow" })));
+  const have = d.already_in_bap;
+  if (have && have.on_your_pipeline) {
+    out.append(el("p", { class: "sub", text: "It's already in your pipeline." }),
+      el("button", { class: "small", type: "button", text: "Open it", onclick: () => openDetail(have.property_id) }));
+    return;
+  }
+  const amsg = el("span", { class: "sub", role: "status" });
+  const go = el("button", { class: "primary small", type: "button", text: "Add to my pipeline" });
+  go.onclick = async () => {
+    go.disabled = true; amsg.textContent = "Adding…";
+    const r = await sb.functions.invoke("address-lookup", { body: { task: "add", q: text, source: where.value.trim() || null } });
+    let res = r.data;
+    if (!res && r.error) { res = { error: r.error.message }; try { res = await r.error.context.json(); } catch (e) { /* keep generic */ } }
+    const pid = res && (res.property_id || (res.already_in_bap && res.already_in_bap.property_id));
+    if (!res || res.error || !pid) { go.disabled = false; amsg.textContent = "Couldn't add: " + ((res && res.error) || (res && res.practice ? "practice mode, nothing was saved" : "no answer")); return; }
+    amsg.textContent = res.added ? "Added." : "It was already in your pipeline.";
+    $("pAdd").open = false; loadPipeline(); openDetail(pid);
+  };
+  out.append(el("label", { style: "margin-top:8px" }, "Where you found it (saved on the lead)", where), el("div", { class: "row2", style: "margin-top:8px" }, go, amsg));
+}
+
 // add a property you found yourself
 function addPropertyForm() {
   const box = $("pAddForm"); if (box.childElementCount) return;
+  addByAddress(box);
+  box.append(el("h4", { style: "margin:16px 0 4px", text: "Or type it in yourself" }));
   const F = [["address", "Street address *"], ["city", "City"], ["state", "State *"], ["zip", "ZIP"], ["county", "County"], ["owner", "Owner name"], ["owner_mail", "Owner mailing address"],
     ["beds", "Beds"], ["baths", "Baths"], ["sqft", "Sq ft"], ["year_built", "Year built"], ["value", "Est. value ($)"], ["note", "How you found it"]];
   const g = el("div", { class: "grid4" }); for (const [k, lab] of F) g.append(el("label", {}, lab, el("input", { "data-k": k })));
@@ -4981,6 +5060,7 @@ function natRoomText(room) {
   return null;
 }
 $("natBtn").onclick = openNational;
+$("addrBtn").onclick = () => { setView("pipe"); $("pAddBtn").click(); setTimeout(() => { const i = $("addrQ"); if (i) i.focus(); }, 300); };
 /* ---------- niche presets: app.buybap.com/?niche=sober-living (from buybap.com/for/... pages, creators and social posts) ---------- */
 const NICHES = {
   "sober-living": { label: "Sober living homes", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Before you buy, check the city's zoning and your state's recovery-residence certification rules. People in recovery are protected by fair housing law, so talk to a local attorney about the setup." },
