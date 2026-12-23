@@ -150,3 +150,9 @@ test("single numbers: texts wait for the terms, and a terms refusal stops at the
     assert.ok(notice(host)); assert.equal(box(host, "p1").checked, true);
   }
 });
+
+test("Dec 23 2026: opening Record permission stops below the selected bar, so the title and the AI voice line show", () => {
+  const f = slice("function updateBulk(keepWork) {", "\nasync function loadPipeline()");
+  assert.match(f, /form\.style\.scrollMarginTop = [^\n]*box\.offsetHeight/);
+  assert.match(f, /form\.scrollIntoView\(/);
+});

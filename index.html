@@ -5120,7 +5120,12 @@ function updateBulk(keepWork) {
     const rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, property_id: r.property_id, label: r.address_line }));
     const host = $("pWork"); host.textContent = ""; host.classList.remove("hidden");
     openConsentBulk(host, rows, { onClose: () => host.classList.add("hidden") });
-    if (host.scrollIntoView) host.scrollIntoView({ behavior: "smooth", block: "start" });
+    // stop below the "N selected" bar, which stays on screen (and wraps taller on phones), so the title and first tick show
+    const form = host.firstElementChild;
+    if (form && form.scrollIntoView) {
+      form.style.scrollMarginTop = (parseFloat(getComputedStyle(box).top) || 0) + box.offsetHeight + 10 + "px";
+      form.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
   box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, perm, sel, move, call, clear, msg));
 }
