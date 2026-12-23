@@ -81,19 +81,18 @@ test("prices read as what this account really pays: BAP's vendor cost for the ow
   assert.doesNotMatch(w.blitzTotalWords("owner", 0, 1, []), /\$0\.00 each/);
 });
 
-test("Run starts one AI call per owner, waits when three are going, and stops when credits run out", async () => {
-  const replies = [{ ok: true }, { ok: false, reason: "Three AI calls are already running for your account. Try again in a few minutes." }, { ok: true },
-    { ok: true, practice: true, reason: "Practice mode" }, { ok: false, needs_credits: true, reason: "Add credits" }];
-  const calls = [], slept = [];
-  const sb = { rpc: async () => ({ data: {} }), functions: { invoke: async (name, o) => { calls.push([name, o.body]); return { data: replies.shift() }; } } };
-  const m = new Function("sb", "blitzFacts", src + "\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r);
-  const facts = [1, 2, 3, 4, 5].map((i) => F({ id: i, phones: 1, aiPoints: ["pt" + i, "x" + i] }));
-  const res = await m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai_call"]), PRICES), { sleep: async (ms) => slept.push(ms) });
-  assert.deepEqual(calls.map((c) => c[1].point_id), ["pt1", "pt2", "pt2", "pt3", "pt4"]);   // first permitted number; lead 2 retried; lead 5 not tried
-  assert.ok(calls.every((c) => c[0] === "ai-call"));
-  assert.deepEqual(slept, [30000]);
-  const line = res.lines.find((l) => l.startsWith("AI calling"));
-  assert.match(line, /2 calls started/); assert.match(line, /1 ran in practice mode/); assert.match(line, /1 didn't \(Add credits\)/); assert.match(line, /1 not tried, since credits ran out/);
+test("Run's AI calls use the same line as Call selected with AI: owners already called are left out, one per owner, stops when minutes run out", async () => {
+  const calls = [], line = slice("const AI_OUTCOMES = {", "};") + "\n" + html.slice(html.indexOf("const AI_LIST_OUT = {"), html.indexOf("// Stop stays in reach on every tab"));
+  const plan = (id) => id === "L1" ? { lead_id: id, code: "called" } : { lead_id: id, code: "ready", point_id: "pt" + id };
+  const sb = { rpc: async (n, a) => n === "ai_call_list_plan" ? { data: { ok: true, billing: "plan", leads: a.p_leads.map(plan) } } : { data: {} },
+    from: () => ({ select: () => ({ in: async (k, ids) => ({ data: ids.map((id) => ({ id, status: "ended", outcome: "no_answer" })) }) }) }),
+    functions: { invoke: async (name, o) => { calls.push([name, o.body.point_id]); return { data: calls.length === 3 ? { ok: false, needs_credits: true, out_of_minutes: true, reason: "Add credits first." } : { ok: true, call_id: "c" + calls.length } }; } } };
+  const m = new Function("sb", "blitzFacts", "aiRunBar", line + src + "\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r, () => {});
+  const facts = [1, 2, 3, 4, 5].map((i) => F({ id: i, phones: 1, aiPoints: ["pt" + i] }));
+  const res = await m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai_call"]), PRICES), { sleep: async () => {} });
+  assert.deepEqual(calls, [["ai-call", "ptL2"], ["ai-call", "ptL3"], ["ai-call", "ptL4"]]);
+  const out = res.lines.find((l) => l.startsWith("AI calling"));
+  assert.match(out, /2 calls started/); assert.match(out, /Add credits first\./); assert.match(out, /1 already called by the AI/);
 });
 
 test("the calling team gets the leads when it's set up; otherwise nothing is sent and the leads come back for a spreadsheet", async () => {

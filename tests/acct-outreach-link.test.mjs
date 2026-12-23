@@ -80,7 +80,7 @@ test("Dec 22 2026: Training has the how-to page, and its words never set off the
 
 test("Dec 23 2026: the how-to page matches the one-tick screen and says how to get the AI calling", () => {
   const guide = slice("function outreachGuide(", "function openOutreachGuide(");
-  for (const w of [/One tick covers every lead you picked/, /Record permission/, /AI seller calls/, /Optional settings/, /Call with AI/, /Call selected/]) assert.match(guide, w);
+  for (const w of [/One tick covers every lead you picked/, /Record permission/, /AI seller calls/, /Optional settings/, /Call with AI/, /Call selected with AI/, /Call selected myself/]) assert.match(guide, w);
   assert.doesNotMatch(guide, /needs their yes in writing|how you got it/);
   assert.match(html, /text: "Optional settings"/); assert.match(html, /text: "Call with AI"/);   // the page names real buttons
 });
