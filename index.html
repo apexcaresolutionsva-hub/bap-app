@@ -7569,6 +7569,10 @@ function blitzTotalWords(mode, total, n, extras) {
 }
 async function openBlitz(host, rows, opts) {
   opts = opts || {};
+  // Dec 22 2026: two quick taps opened the panel twice in the same place, each with its own Run, and every lead ran twice.
+  // Only the newest opening may fill the panel, and it can't be replaced while its services are running.
+  if (host._working) return;
+  const mine = host._opened = (host._opened || 0) + 1;
   host.textContent = ""; host.classList.remove("hidden");
   const n = rows.length, many = n > 1;
   const close = el("button", { class: "link", type: "button", text: "Close" });
@@ -7582,7 +7586,8 @@ async function openBlitz(host, rows, opts) {
     [facts, costs, mo, team] = await Promise.all([blitzFacts(rows), blitzCosts(), sb.from("org_mailing").select("*").maybeSingle().then((r) => r.data),
       sb.from("org_call_team").select("*").maybeSingle().then((r) => r.data, () => null)]);
     try { await biz(); } catch (e) { /* the email signature is best effort */ }
-  } catch (e) { status.textContent = "Couldn't check these leads just now: " + (e.message || e); return; }
+  } catch (e) { if (mine === host._opened) status.textContent = "Couldn't check these leads just now: " + (e.message || e); return; }
+  if (mine !== host._opened) return;   // opened again meanwhile
   const { mode, prices, incl } = costs;
   const reopen = () => openBlitz(host, rows, opts);
   const picks = new Set();
@@ -7675,7 +7680,10 @@ async function openBlitz(host, rows, opts) {
   };
   const go = async () => {
     run.disabled = true; for (const cb of boxes.values()) cb.disabled = true; allBox.disabled = size.disabled = true;
-    const res = await blitzRun(facts, plan, { size: size.value, team, say: (t) => { msg.textContent = t; } });
+    host._working = true;
+    let res;
+    try { res = await blitzRun(facts, plan, { size: size.value, team, say: (t) => { msg.textContent = t; } }); }
+    finally { host._working = false; }
     msg.textContent = "";
     after.append(el("p", { style: "font-weight:600;margin:8px 0 4px", text: "Done." }), ...res.lines.map((t) => el("div", { class: "sub", text: t })));
     // email and calling need the member: they open from a tap, with whatever the skip trace found
