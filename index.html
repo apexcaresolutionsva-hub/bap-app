@@ -5098,7 +5098,7 @@ function updateBulk(keepWork) {
   perm.onclick = () => {
     const rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, property_id: r.property_id, label: r.address_line }));
     const host = $("pWork"); host.textContent = ""; host.classList.remove("hidden");
-    openConsentBulk(host, rows, { onClose: () => host.classList.add("hidden"), onDone: () => openBlitz(host, rows, { hideOnClose: true }) });
+    openConsentBulk(host, rows, { onClose: () => host.classList.add("hidden") });
     if (host.scrollIntoView) host.scrollIntoView({ behavior: "smooth", block: "start" });
   };
   box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, perm, sel, move, call, clear, msg));
@@ -6029,6 +6029,8 @@ async function loadToday() {
 /* ---------- permission to text (consent) + texting lock ---------- */
 const CONSENT_METHODS = { phone_call: "Said yes on a phone call", inbound_text: "They texted us first", inbound_call: "They called us first",
   web_form: "Website or QR form with a texting checkbox", in_person: "Said yes in person", written: "Signed or written permission", other: "Other" };
+// Dec 23 2026: the tick is the record; how they said yes is optional
+const CONSENT_TICKED = { member_tick: "Ticked by your team", lead_consent: "Ticked on the lead" };
 const CONSENT_AUTO = { sms_keyword: "Texted START to opt back in" };
 const rpcErr = (r) => (r.error && (r.error.message || String(r.error))) || "";
 function textPermissionRow(leadId, ph, refresh) {
@@ -6045,7 +6047,7 @@ function textPermissionRow(leadId, ph, refresh) {
     return box;
   }
   const c = ph.consent || {};
-  const how = CONSENT_METHODS[c.method] || CONSENT_AUTO[c.method] || (c.method === "web_form" ? CONSENT_METHODS.web_form : c.method || "on file");
+  const how = CONSENT_METHODS[c.method] || CONSENT_AUTO[c.method] || CONSENT_TICKED[c.method] || (c.method === "web_form" ? CONSENT_METHODS.web_form : c.method || "on file");
   box.append(el("span", { class: "badge signed", text: "OK to text" }),
     el("span", { class: "sub", text: how + (c.at ? " · " + when(c.at) : "") + (c.evidence ? " · " + c.evidence : "") }));
   const textBtn = el("button", { class: "small primary", type: "button", text: "Text" });
@@ -6078,25 +6080,18 @@ function textPermissionRow(leadId, ph, refresh) {
   return box;
 }
 function consentForm(ph, refresh) {
-  const sel = el("select", {}, el("option", { value: "", text: "How did they give permission?" }),
-    ...Object.entries(CONSENT_METHODS).map(([v, t]) => el("option", { value: v, text: t })));
-  const ev = el("input", { type: "text", maxlength: "300", placeholder: "Details, e.g. \"Called 11/2, owner said text me the offer\"" });
   const attest = el("input", { type: "checkbox" });
   const save = el("button", { class: "primary small", type: "button", text: "Save permission" });
   const msg = el("span", { class: "sub", role: "status" });
   const f = el("div", { class: "panel", style: "width:100%;margin-top:6px;padding:10px" },
-    el("label", {}, "How you got permission", sel),
-    el("label", {}, "Details (who, when, what they said)", ev),
     el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest,
       el("span", { text: "I confirm " + (ph.name || "this person") + " gave me permission to text " + ph.value +
         " about their property. I'm responsible for having this permission and will stop if they say STOP." })),
     el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
   save.onclick = async () => {
-    if (!sel.value) { msg.textContent = "Pick how you got permission."; return; }
-    if (sel.value === "other" && !ev.value.trim()) { msg.textContent = "Describe how you got permission."; return; }
     if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
     save.disabled = true; msg.textContent = "Saving…";
-    const r = await sb.rpc("text_consent_grant", { p_point: ph.id, p_method: sel.value, p_evidence: ev.value, p_attest: true });
+    const r = await sb.rpc("text_consent_grant", { p_point: ph.id, p_method: null, p_evidence: null, p_attest: true });
     save.disabled = false;
     if (r.error) { msg.textContent = rpcErr(r); return; }
     refresh();
@@ -6117,35 +6112,34 @@ async function leadConsentBox(leadId, refresh) {
   const cur = r.data.current || {}, hist = Array.isArray(r.data.history) ? r.data.history : [];
   const msg = el("span", { class: "sub", role: "status" });
   box.append(el("h3", { text: "Consent", style: "margin:0 0 4px" }),
-    el("p", { class: "sub", style: "margin:0 0 6px", text: "Tick what this owner said yes to, and how you got it (in person, on the phone, through family, in writing)." }));
+    el("p", { class: "sub", style: "margin:0 0 6px", text: "Tick what this owner said yes to. The tick saves right away, with your name and the time." }));
   for (const [kind, label] of LEAD_CONSENT_KINDS) {
     const c = cur[kind];
     const cb = el("input", { type: "checkbox", "data-consent": kind, "aria-label": "Consent to " + label });
     cb.checked = !!c;
     const line = el("div", { style: "margin:4px 0" },
       el("label", { style: "display:flex;gap:8px;align-items:flex-start" }, cb,
-        el("span", {}, el("b", { text: label }), c ? el("span", { class: "sub", text: " · " + c.how + " · " + (c.by ? c.by + ", " : "") + when(c.at) }) : "")));
+        el("span", {}, el("b", { text: label }), c ? el("span", { class: "sub", text: " · " + c.how + " · ticked " + (c.by ? "by " + c.by + ", " : "") + when(c.at) }) : "")));
+    const saveTick = async (how) => {
+      cb.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
+      const x = await sb.rpc("lead_consent_set", { p_lead: leadId, p_kind: kind, p_how: how });
+      if (x.error) { cb.disabled = false; cb.checked = !!c; msg.className = "msg err"; msg.textContent = rpcErr(x); return; }
+      refresh();
+    };
+    if (c) {   // optional, any time after the tick
+      const add = el("button", { class: "link", type: "button", text: "Add a note" });
+      add.onclick = () => {
+        add.remove();
+        const how = el("input", { type: "text", maxlength: "500", placeholder: "How they said yes, e.g. \"Met the owner at the house 12/9\"", "aria-label": "Note on consent to " + label });
+        const save = el("button", { class: "primary small", type: "button", text: "Save note" });
+        save.onclick = async () => { if (!how.value.trim()) { msg.className = "msg err"; msg.textContent = "Write the note first."; return; } save.disabled = true; await saveTick(how.value.trim()); save.disabled = false; };
+        line.append(el("div", { class: "row2", style: "margin:4px 0 0 26px;flex-wrap:wrap;gap:6px" }, how, save));
+        if (how.focus) how.focus();
+      };
+      line.append(el("div", { style: "margin-left:26px" }, add));
+    }
     cb.onchange = async () => {
-      if (cb.checked) {
-        cb.disabled = true;
-        const how = el("input", { type: "text", maxlength: "500", placeholder: "How you got consent, e.g. \"Met the owner at the house 12/9, said call me\"",
-          "aria-label": "How you got consent to " + label });
-        const save = el("button", { class: "primary small", type: "button", text: "Save" });
-        const cancel = el("button", { class: "link", type: "button", text: "Cancel" });
-        const f = el("div", { class: "row2", style: "margin:4px 0 0 26px;flex-wrap:wrap;gap:6px" }, how, save, cancel);
-        cancel.onclick = () => { f.remove(); cb.checked = false; cb.disabled = false; };
-        save.onclick = async () => {
-          if (!how.value.trim()) { msg.className = "msg err"; msg.textContent = "Write how you got consent first."; return; }
-          save.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
-          const x = await sb.rpc("lead_consent_set", { p_lead: leadId, p_kind: kind, p_how: how.value.trim() });
-          save.disabled = false;
-          if (x.error) { msg.className = "msg err"; msg.textContent = rpcErr(x); return; }
-          refresh();
-        };
-        line.append(f);
-        how.focus && how.focus();
-        return;
-      }
+      if (cb.checked) { await saveTick(null); return; }
       if (!confirm("Untick consent to " + label.toLowerCase() + "? BAP stops treating this owner as having said yes. The history is kept.")) { cb.checked = true; return; }
       cb.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
       const x = await sb.rpc("lead_consent_revoke", { p_lead: leadId, p_kind: kind, p_note: null });
@@ -6195,7 +6189,7 @@ function aiCallRow(ph, st, refresh) {
       box.append(btn);
     }
   } else {
-    const src = AI_SOURCES[st.source] || (st.source === "bap_form" ? "Your BAP seller form" : st.source || "on file");
+    const src = AI_SOURCES[st.source] || CONSENT_TICKED[st.source] || (st.source === "bap_form" ? "Your BAP seller form" : st.source || "on file");
     box.append(el("span", { class: "badge signed", text: "Opted in to AI calls" }),
       el("span", { class: "sub", text: src + (st.opted_in_at ? " · " + when(st.opted_in_at) : "") }));
     const lang = el("select", { "aria-label": "Call language" }, el("option", { value: "en", text: "English" }), el("option", { value: "es", text: "Español" }));
@@ -6232,91 +6226,126 @@ function aiCallRow(ph, st, refresh) {
       (last.minutes ? " (" + last.minutes + " min)" : "") + (last.summary ? ". " + last.summary : "") }));
   return box;
 }
-function aiOptInForm(ph, refresh) {
-  const sel = el("select", {}, el("option", { value: "", text: "Where did their written consent come from?" }),
-    ...Object.entries(AI_SOURCES).map(([v, t]) => el("option", { value: v, text: t })));
-  const note = el("input", { type: "text", maxlength: "400", placeholder: "Details, e.g. \"Reply card from the Nov mailer, signed 11/20\"" });
-  const file = el("input", { type: "file", accept: "image/*,application/pdf" });
+function aiOptInForm(ph, refresh) {   // Dec 23 2026: the tick and nothing else; BAP doesn't ask for proof
   const attest = el("input", { type: "checkbox" });
   const save = el("button", { class: "primary small", type: "button", text: "Save opt-in" });
   const msg = el("span", { class: "sub", role: "status" });
   const f = el("div", { class: "panel", style: "width:100%;margin-top:6px;padding:10px" },
-    el("label", {}, "Where the consent came from", sel),
-    el("label", {}, "Details (optional unless you pick Other)", note),
-    el("label", {}, "Proof (optional: a photo or PDF of the signed card, form or text)", file),
     el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest,
-      el("span", { text: "I confirm I have " + (ph.name || "this person") + "'s prior express written consent to receive calls at " + ph.value +
-        " about their property, including calls that use an AI or artificial voice. I'll keep a copy for at least five years, and I'm responsible for this consent." })),
-    el("p", { class: "note", text: "Only mark a number opted in when you hold that consent in writing. A cold list, a skip-traced number or a verbal yes isn't enough for AI calls." }),
+      el("span", { text: (ph.name || "This person") + " agreed to AI voice calls from me at " + ph.value + ". I'm responsible for having this permission and will stop if they say stop." })),
+    el("p", { class: "note", text: CONSENT_NOTE }),
     el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
   save.onclick = async () => {
-    if (!sel.value) { msg.textContent = "Pick where the consent came from."; return; }
-    const hasFile = file.files && file.files[0];
-    if (["other", "written", "call_in"].includes(sel.value) && !note.value.trim() && !hasFile) { msg.textContent = "Add details or upload proof."; return; }
     if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
     save.disabled = true; msg.textContent = "Saving…";
-    let path = null;
-    if (hasFile) {
-      const fl = file.files[0];
-      if (fl.size > 10 * 1024 * 1024) { save.disabled = false; msg.textContent = "That file is over 10 MB."; return; }
-      if (!aiOrgId) { const s = await sb.rpc("my_ai_calling"); aiOrgId = s.data && s.data.org_id; }
-      if (!aiOrgId) { save.disabled = false; msg.textContent = "Couldn't find your company. Reload and try again."; return; }
-      path = aiOrgId + "/" + crypto.randomUUID() + "-" + fl.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-60);
-      const up = await sb.storage.from("consent-proof").upload(path, fl, { upsert: false });
-      if (up.error) { save.disabled = false; msg.textContent = "Upload failed: " + up.error.message; return; }
-    }
-    const r = await sb.rpc("ai_call_consent_grant", { p_point: ph.id, p_source: sel.value, p_note: note.value, p_proof_path: path, p_attest: true });
+    const r = await sb.rpc("ai_call_consent_grant", { p_point: ph.id, p_source: null, p_note: null, p_proof_path: null, p_attest: true });
     save.disabled = false;
     if (r.error) { msg.textContent = rpcErr(r); return; }
     refresh();
   };
   return f;
 }
-/* ---------- Record permission for many owners at once (Dec 9 2026: "somewhere in the pipeline, should have the capability to say I got their consent")
-   Every phone on the picked leads is listed unticked. The member ticks only the numbers whose owner said yes, picks how they
-   said yes, and confirms; BAP then saves one permission record per number (who recorded it, how, when, the details). Texting
-   needs any recorded permission; AI calls need it in writing. A STOP, or Remove permission here, locks the number again. */
+/* ---------- Record permission for many owners at once (Dec 9 2026: "somewhere in the pipeline, should have the capability to say I got their consent";
+   Dec 23 2026: "When they tick the box, you don't need any other information"). One tick per kind covers every picked lead: the line
+   says exactly what the member is recording, starts unticked, and Save stores who ticked it and when. Nothing else is asked.
+   BAP never asks for proof or how they
+   said yes. Below it, closed until opened: single numbers, and removing permission. The server still leaves out numbers that
+   can't be used (STOP, wrong number, litigator, deceased), and calls, texts and AI calls keep their own checks. ---------- */
+const BULK_CONSENT = [["ai_voice", "AI voice calls", "can get AI voice calls"], ["text", "texts", "can be texted"], ["call", "calls", "can be called"], ["mail", "mail", ""]];
+const LEFT_OUT = { opted_out: "asked not to be contacted", wrong_number: "wrong number", litigator: "flagged for suing over calls and texts", deceased: "owner deceased",
+  not_owner: "may not be the owner", dnc: "on a Do Not Call list", dnc_unchecked: "not checked against Do Not Call lists yet", other: "couldn't be covered" };
+const CONSENT_NOTE = "A skip-traced number or a bought list isn't permission. BAP won't ask you for proof, but keep your own in case you ever need it. BAP's terms call for a written OK for AI voice calls.";
+const consentLine = (n, what) => (n === 1 ? "This owner agreed to " : "These " + n + " owners agreed to ") + what + " from me";
+// adds up what lead_consent_set_many answered for each batch
+function addConsentTotals(total, kinds) {
+  for (const [k, v] of Object.entries(kinds || {})) {
+    const t = total[k] = total[k] || { recorded: 0, already: 0, not_allowed: 0, numbers: {} };
+    for (const f of ["recorded", "already", "not_allowed"]) t[f] += v[f] || 0;
+    for (const [w, n] of Object.entries(v.numbers || {})) t.numbers[w] = (t.numbers[w] || 0) + n;
+  }
+  return total;
+}
+function consentResultText(kind, t) {
+  const [, label, can] = BULK_CONSENT.find((b) => b[0] === kind), leads = (n) => n + " lead" + (n === 1 ? "" : "s");
+  const out = [t.recorded || !t.already ? "saved for " + leads(t.recorded) : "nothing new to save"];
+  if (t.already) out[0] += ", " + t.already + " already ticked";
+  if (t.not_allowed) out.push(leads(t.not_allowed) + " not saved because your role can't record this");
+  const ready = t.numbers.ready || 0, off = Object.entries(t.numbers).filter(([w]) => w !== "ready").sort((a, b) => b[1] - a[1]), nOff = off.reduce((s, x) => s + x[1], 0);
+  if (kind !== "mail") {
+    if (!ready && !nOff) out.push("no phone numbers on file yet");
+    else out.push(ready + " number" + (ready === 1 ? " " : "s ") + can + ", " + nOff + " left out" + (nOff ? " (" + off.map(([w, n]) => n + " " + (LEFT_OUT[w] || LEFT_OUT.other)).join(", ") + ")" : ""));
+  }
+  return label[0].toUpperCase() + label.slice(1) + ": " + out.join(". ") + ".";
+}
 async function openConsentBulk(host, rows, opts) {
   opts = opts || {};
   host.textContent = ""; host.classList.remove("hidden");
-  const box = el("div", { class: "panel", style: "padding:12px;margin:8px 0", "data-consent-bulk": "1" });
+  const n = rows.length, box = el("div", { class: "panel", style: "padding:12px;margin:8px 0", "data-consent-bulk": "1" });
   host.append(box);
+  let saved = false;
   const close = el("button", { class: "link", type: "button", text: "Close" });
-  close.onclick = () => { box.remove(); if (opts.onClose) opts.onClose(); };
-  const status = el("p", { class: "sub", role: "status", text: "Loading the phone numbers…" });
+  close.onclick = () => { box.remove(); if (opts.onClose) opts.onClose(saved); };
+  const flex = "display:flex;gap:10px;align-items:flex-start;margin:10px 0;font-size:15px;color:var(--ink)";
+  const ticks = new Map(), save = el("button", { class: "primary", type: "button", text: "Save" }), msg = el("p", { class: "sub", role: "status" }), result = el("div", { role: "status" });
+  const refresh = () => {
+    save.disabled = ![...ticks.values()].some((c) => c.checked);
+    save.textContent = "Save for " + (n === 1 ? "this lead" : "these " + n + " leads");
+  };
   box.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" },
-    el("h3", { style: "margin:0", text: "Record permission" + (rows.length > 1 ? " for " + rows.length + " leads" : "") }), close), status);
+    el("h3", { style: "margin:0", text: "Record permission" + (n > 1 ? " for " + n + " leads" : "") }), close),
+    el("p", { class: "sub", style: "margin:4px 0", text: "Tick what's true, then Save. Your tick is all BAP needs. It's saved with your name and today's date: the day you ticked, not the day they agreed." }));
+  for (const [kind, label] of BULK_CONSENT) {
+    const cb = el("input", { type: "checkbox", "data-bulk-kind": kind, style: "width:20px;height:20px;flex:none;margin:1px 0 0" });
+    cb.onchange = refresh; ticks.set(kind, cb);
+    box.append(el("label", { style: flex }, cb, el("span", { text: consentLine(n, label) })));
+  }
+  box.append(el("div", { class: "row2", style: "margin-top:8px" }, save), msg, result,
+    el("p", { class: "note", text: CONSENT_NOTE }));
+  refresh();
+  save.onclick = async () => {
+    const kinds = [...ticks].filter(([, c]) => c.checked).map(([k]) => k);
+    if (!kinds.length || save.disabled) return;
+    save.disabled = true; for (const c of ticks.values()) c.disabled = true;
+    result.textContent = ""; msg.className = "sub";
+    const ids = rows.map((x) => x.lead_id), total = {}; let done = 0, err = "", practice = false;
+    for (let i = 0; i < ids.length; i += 25) {
+      msg.textContent = "Saving " + Math.min(i + 25, n) + " of " + n + "…";
+      const part = ids.slice(i, i + 25), r = await sb.rpc("lead_consent_set_many", { p_leads: part, p_kinds: kinds });
+      if (r.error) { err = rpcErr(r) || "Couldn't save just now."; break; }
+      practice = !!(r.data && r.data.practice);
+      addConsentTotals(total, r.data && r.data.kinds); done += part.length;
+    }
+    for (const c of ticks.values()) c.disabled = false;
+    refresh();
+    if (done && !practice) saved = true;
+    if (err) { msg.className = "msg err"; msg.textContent = (done ? "Saved the first " + done + " of " + n + " leads, then stopped. Press Save again to finish. " : "Nothing was saved. ") + err; }
+    else { msg.textContent = practice ? "Practice mode: nothing was saved." : ""; for (const c of ticks.values()) c.checked = false; refresh(); }
+    for (const [k] of BULK_CONSENT) if (total[k]) result.append(el("p", { style: "margin:6px 0", text: consentResultText(k, total[k]) }));
+  };
+  const more = el("details", { style: "margin-top:12px" }, el("summary", { text: "Pick single numbers, or remove permission" }));
+  let loaded = false;
+  more.ontoggle = () => { if (loaded || !more.open) return; loaded = true; consentByNumber(more, rows, () => { saved = true; }); };
+  box.append(more);
+}
+async function consentByNumber(box, rows, onSaved) {
+  const status = el("p", { class: "sub", role: "status", text: "Loading the phone numbers…" });
+  const body = el("div");
+  box.append(status, body);
   const r = await sb.rpc("consent_phones", { p_leads: rows.map((x) => x.lead_id) });
   if (r.error || !Array.isArray(r.data)) { status.textContent = "Couldn't load the numbers just now: " + (rpcErr(r) || "try again."); return; }
-  const leads = r.data, all = leads.flatMap((L) => L.phones.map((ph) => ({ L, ph })));
-  if (!all.length) { status.textContent = "None of these leads has a phone number yet. Skip trace them first, or add the number the owner gave you on the lead."; return; }
+  const leads = r.data, total = leads.reduce((s, L) => s + L.phones.length, 0);
+  if (!total) { status.textContent = "None of these leads has a phone number yet. Skip trace them first, or add the number the owner gave you on the lead."; return; }
   const canAi = leads.some((L) => L.can_ai);
-  status.textContent = "Tick only the numbers whose owner gave you permission. Numbers BAP found with a skip trace stay locked until you do this.";
-  // what: add or remove; for texting and/or AI calls; how they said yes; when; details and proof
+  status.textContent = "Tick the numbers it's true for, then Save.";
   const mode = el("select", { "aria-label": "Add or remove permission" }, el("option", { value: "add", text: "Record that they said yes" }), el("option", { value: "remove", text: "Remove permission (they said stop)" }));
-  const wText = el("input", { type: "checkbox", "data-kind": "sms" }); wText.checked = true;
+  const row = "display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px;color:var(--ink)";
+  const wText = el("input", { type: "checkbox", "data-kind": "sms" });
   const wAi = el("input", { type: "checkbox", "data-kind": "ai_call" }); wAi.disabled = !canAi;
-  const how = el("select", { "aria-label": "How they gave permission to text" }, el("option", { value: "", text: "How did they say yes to texts?" }),
-    ...Object.entries(CONSENT_METHODS).map(([v, t]) => el("option", { value: v, text: t })));
-  const src = el("select", { "aria-label": "Where the written permission for AI calls came from" }, el("option", { value: "", text: "Where is their written OK for AI calls?" }),
-    ...Object.entries(AI_SOURCES).map(([v, t]) => el("option", { value: v, text: t })));
-  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const date = el("input", { type: "date", value: today, max: today, "aria-label": "Date they gave permission" });
-  const details = el("input", { type: "text", maxlength: "250", placeholder: "Details, e.g. \"Called back from the Nov mailer and said text me\"" });
-  const file = el("input", { type: "file", accept: "image/*,application/pdf" });
-  const howRow = el("label", {}, "How they said yes to texts", how), srcRow = el("label", {}, "Where their written OK for AI calls is", src);
-  const fileRow = el("label", {}, "Proof for the AI-call OK (optional: a photo or PDF of the signed card, form or text)", file);
-  const attest = el("input", { type: "checkbox" });
-  const attestText = el("span");
-  box.append(el("label", {}, "What you're recording", mode),
-    el("div", { class: "row2", style: "gap:16px;flex-wrap:wrap;margin:6px 0" },
-      el("label", { class: "check" }, wText, " Texts from your BAP number"),
-      el("label", { class: "check", style: canAi ? "" : "color:var(--muted)" }, wAi, " AI calls" + (canAi ? " (needs it in writing)" : " (only an owner, admin or acquisitions member can record this)"))),
-    howRow, srcRow, fileRow, el("label", {}, "Date they gave it", date), el("label", {}, "Details (who, how, what they said)", details));
+  body.append(el("label", {}, "What you're recording", mode), el("label", { style: row }, wText, el("span", { text: "Texts" })),
+    el("label", { style: row + (canAi ? "" : ";color:var(--muted)") }, wAi, el("span", { text: "AI voice calls" + (canAi ? "" : " (only an owner, admin or acquisitions member can record this)") })));
   // the numbers, grouped by lead
   const list = el("div", { style: "margin-top:10px;max-height:420px;overflow:auto" });
-  const ticks = new Map();
-  const count = el("b");
+  const ticks = new Map(), have = new Map();
   for (const L of leads) {
     const head = el("div", { style: "margin:10px 0 2px;font-weight:600", text: (L.address || "Lead") + (L.owner ? " · " + L.owner : "") });
     const tickAll = el("button", { class: "link", type: "button", text: "Tick this owner's numbers" });
@@ -6324,99 +6353,69 @@ async function openConsentBulk(host, rows, opts) {
     if (!L.phones.length) list.append(el("div", { class: "sub", text: "No phone numbers yet." }));
     const mine = [];
     for (const ph of L.phones) {
-      const cb = el("input", { type: "checkbox", "data-point": ph.id });
-      const why = el("span", { class: "sub" });
-      const badges = [ph.sms ? el("span", { class: "badge signed", text: "OK to text" }) : null, ph.ai ? el("span", { class: "badge signed", text: "OK to AI call" }) : null,
-        ph.on_dnc ? el("span", { class: "badge", text: "Do Not Call list" }) : null].filter(Boolean);
+      have.set(ph.id, { sms: !!ph.sms, ai: !!ph.ai });
+      const cb = el("input", { type: "checkbox", "data-point": ph.id }), why = el("span", { class: "sub" }), badges = el("span");
       const d = String(ph.value).replace(/\D/g, "").slice(-10), num = d.length === 10 ? "(" + d.slice(0, 3) + ") " + d.slice(3, 6) + "-" + d.slice(6) : ph.value;
       list.append(el("label", { class: "check", style: "display:block;margin:3px 0 3px 8px" }, cb, " ", el("b", { text: num }), " ",
-        el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type].filter(Boolean).join(", ") }), " ", ...badges, " ", why));
-      ticks.set(ph.id, { cb, why, ph, L }); mine.push(ph.id);
+        el("span", { class: "sub", text: [ph.name + (ph.owner ? " (owner)" : ""), ph.line_type].filter(Boolean).join(", ") }), " ", badges, " ", why));
+      ticks.set(ph.id, { cb, why, badges, ph, L }); mine.push(ph.id);
       cb.onchange = () => refresh();
     }
     tickAll.onclick = () => { for (const id of mine) { const t = ticks.get(id); if (!t.cb.disabled) t.cb.checked = true; } refresh(); };
   }
+  const line = el("p", { style: "margin:10px 0 4px;font-weight:600" });
   const save = el("button", { class: "primary", type: "button", text: "Save" });
   const msg = el("p", { class: "sub", role: "status" });
-  box.append(list, el("p", { style: "margin:10px 0 4px" }, count),
-    el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest, attestText),
-    el("p", { class: "note", text: "A skip-traced number, a cold list or a lead you bought isn't permission. Texts need the owner's OK; AI calls need it in writing (a signed reply card, a form, or a text saying yes to calls). Keep proof for five years." }),
-    el("div", { class: "row2", style: "margin-top:8px" }, save), msg);
+  body.append(list, line, el("div", { class: "row2", style: "margin-top:8px" }, save), msg);
   const kinds = () => [wText.checked ? "sms" : null, wAi.checked && canAi ? "ai_call" : null].filter(Boolean);
+  const names = (k) => k.map((x) => (x === "sms" ? "texts" : "AI voice calls")).join(" and ");
   function refresh() {
     const add = mode.value === "add", k = kinds();
-    howRow.style.display = add && k.includes("sms") ? "" : "none";
-    srcRow.style.display = fileRow.style.display = add && k.includes("ai_call") ? "" : "none";
-    for (const t of ticks.values()) {
+    for (const [id, t] of ticks) {
+      const h = have.get(id);
+      t.badges.textContent = "";
+      for (const [on, text, cls] of [[h.sms, "OK to text", "badge signed"], [h.ai, "OK to AI call", "badge signed"], [t.ph.on_dnc, "Do Not Call list", "badge"]]) if (on) t.badges.append(el("span", { class: cls, text }), " ");
       // a number that can't take permission, or (removing) has none of what's picked, can't be ticked
-      const blocked = add ? t.ph.blocked : null;
-      const has = k.some((x) => (x === "sms" ? t.ph.sms : t.ph.ai));
+      const blocked = add ? t.ph.blocked : null, has = k.some((x) => (x === "sms" ? h.sms : h.ai));
       const noRole = k.length && k.every((x) => (x === "sms" ? !t.L.can_text : !t.L.can_ai));
       const off = !k.length || !!blocked || (!add && !has) || noRole;
       t.cb.disabled = off; if (off) t.cb.checked = false;
       t.why.textContent = blocked ? "Can't take permission: " + blocked : !add && !has && k.length ? "No permission on file" : "";
     }
-    const picked = [...ticks.values()].filter((t) => t.cb.checked), leadsN = new Set(picked.map((t) => t.L.lead_id)).size;
-    const what = k.map((x) => (x === "sms" ? "texts" : "AI calls")).join(" and ") || "nothing yet";
-    count.textContent = picked.length ? picked.length + " number" + (picked.length === 1 ? "" : "s") + " on " + leadsN + " lead" + (leadsN === 1 ? "" : "s") + " ticked" : "No numbers ticked yet.";
-    attestText.textContent = add ? "I confirm the owner of each number I ticked gave me permission for " + what + " about their property" +
-        (k.includes("ai_call") ? ", in writing for AI calls (prior express written consent, including calls that use an AI voice)" : "") +
-        ". I'm responsible for having it, I'll keep proof, and I'll stop if they say stop."
-      : "I confirm the owner of each number I ticked asked to stop " + what + ".";
-    save.textContent = add ? "Save permission for " + picked.length + " number" + (picked.length === 1 ? "" : "s") : "Remove permission from " + picked.length + " number" + (picked.length === 1 ? "" : "s");
+    const m = [...ticks.values()].filter((t) => t.cb.checked).length, nums = m + " number" + (m === 1 ? "" : "s");
+    line.textContent = !k.length ? "Tick Texts, AI voice calls or both first." : !m ? "No numbers ticked yet."
+      : add ? "The owner" + (m === 1 ? " of this number" : "s of these " + nums) + " agreed to " + names(k) + " from me."
+      : "The owner" + (m === 1 ? " of this number" : "s of these " + nums) + " asked to stop " + names(k) + ".";
+    save.textContent = add ? "Save permission for " + nums : "Remove permission from " + nums;
     save.className = add ? "primary" : "";
-    save.disabled = !picked.length;
+    save.disabled = !m;
   }
   mode.onchange = wText.onchange = wAi.onchange = () => refresh();
   refresh();
   save.onclick = async () => {
     const add = mode.value === "add", k = kinds(), picked = [...ticks.values()].filter((t) => t.cb.checked);
-    if (!picked.length) { msg.textContent = "Tick at least one number."; return; }
-    if (!k.length) { msg.textContent = "Pick texts, AI calls, or both."; return; }
-    if (add && k.includes("sms") && !how.value) { msg.textContent = "Pick how they said yes to texts."; return; }
-    if (add && k.includes("ai_call") && !src.value) { msg.textContent = "Pick where their written OK for AI calls is."; return; }
-    const hasFile = file.files && file.files[0];
-    if (add && ((k.includes("sms") && how.value === "other") || (k.includes("ai_call") && ["other", "written", "call_in"].includes(src.value) && !hasFile)) && !details.value.trim()) {
-      msg.textContent = "Add details about how they gave permission" + (k.includes("ai_call") ? ", or upload proof" : "") + "."; return; }
-    if (add && !date.value) { msg.textContent = "Enter the date they gave permission."; return; }
-    if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
-    const leadsN = new Set(picked.map((t) => t.L.lead_id)).size, what = k.map((x) => (x === "sms" ? "texts" : "AI calls")).join(" and ");
-    const nums = picked.length + " number" + (picked.length === 1 ? "" : "s") + " on " + leadsN + " lead" + (leadsN === 1 ? "" : "s");
-    if (!confirm(add ? "Record permission for " + what + " on " + nums + "?\n\nOnly do this if each of these owners really said yes. BAP saves who recorded it, how, when and your details on every number."
-                     : "Remove permission for " + what + " on " + nums + "? They lock again right away.")) return;
+    if (!picked.length || !k.length || save.disabled) return;
     save.disabled = true;
-    const note = (add ? "Given " + date.value : "Removed") + (details.value.trim() ? ". " + details.value.trim() : "");
-    let path = null;
-    if (add && k.includes("ai_call") && hasFile) {
-      const fl = file.files[0];
-      if (fl.size > 10 * 1024 * 1024) { save.disabled = false; msg.textContent = "That file is over 10 MB."; return; }
-      if (!aiOrgId) { const s = await sb.rpc("my_ai_calling"); aiOrgId = s.data && s.data.org_id; }
-      if (!aiOrgId) { save.disabled = false; msg.textContent = "Couldn't find your company. Reload and try again."; return; }
-      msg.textContent = "Uploading the proof…";
-      path = aiOrgId + "/" + crypto.randomUUID() + "-" + fl.name.replace(/[^A-Za-z0-9._-]+/g, "_").slice(-60);
-      const up = await sb.storage.from("consent-proof").upload(path, fl, { upsert: false });
-      if (up.error) { save.disabled = false; msg.textContent = "Upload failed: " + up.error.message; return; }
-    }
     let ok = 0, bad = 0, skipped = 0, why = "";
     for (let i = 0; i < picked.length; i++) {
-      const t = picked[i];
+      const t = picked[i], h = have.get(t.ph.id);
       msg.textContent = (add ? "Saving " : "Removing ") + (i + 1) + " of " + picked.length + "…";
       for (const kind of k) {
-        if (!add && !(kind === "sms" ? t.ph.sms : t.ph.ai)) continue;
-        if (kind === "sms" ? !t.L.can_text : !t.L.can_ai) { skipped++; continue; }
-        const x = kind === "sms"
-          ? (add ? await sb.rpc("text_consent_grant", { p_point: t.ph.id, p_method: how.value, p_evidence: note.slice(0, 300), p_attest: true })
-                 : await sb.rpc("text_consent_revoke", { p_point: t.ph.id, p_note: note.slice(0, 300) }))
-          : (add ? await sb.rpc("ai_call_consent_grant", { p_point: t.ph.id, p_source: src.value, p_note: note.slice(0, 400), p_proof_path: path, p_attest: true })
-                 : await sb.rpc("ai_call_consent_revoke", { p_point: t.ph.id, p_note: note.slice(0, 400) }));
-        if (x.error) { bad++; why = why || rpcErr(x); } else ok++;
+        const sms = kind === "sms";
+        if (!add && !(sms ? h.sms : h.ai)) continue;
+        if (sms ? !t.L.can_text : !t.L.can_ai) { skipped++; continue; }
+        const x = sms
+          ? (add ? await sb.rpc("text_consent_grant", { p_point: t.ph.id, p_method: null, p_evidence: null, p_attest: true })
+                 : await sb.rpc("text_consent_revoke", { p_point: t.ph.id, p_note: null }))
+          : (add ? await sb.rpc("ai_call_consent_grant", { p_point: t.ph.id, p_source: null, p_note: null, p_proof_path: null, p_attest: true })
+                 : await sb.rpc("ai_call_consent_revoke", { p_point: t.ph.id, p_note: null }));
+        if (x.error) { bad++; why = why || rpcErr(x); } else { ok++; h[sms ? "sms" : "ai"] = add; t.cb.checked = false; }
       }
     }
-    msg.textContent = (add ? "Saved " : "Removed ") + ok + " permission record" + (ok === 1 ? "" : "s") + (bad ? "; " + bad + " didn't save (" + why + ")" : "") +
-      (skipped ? "; " + skipped + " skipped (your role can't record that kind)" : "") + "." + (add && ok ? " Those numbers can now get " + what + "." : "");
-    save.disabled = false;
-    if (ok && opts.onDone) setTimeout(() => opts.onDone(), 1200);
-    else if (ok) openConsentBulk(host, rows, opts);
+    if (ok && onSaved) onSaved();
+    msg.textContent = (add ? "Saved " : "Removed ") + ok + " permission" + (ok === 1 ? "" : "s") + (bad ? "; " + bad + " didn't save (" + why + ")" : "") +
+      (skipped ? "; " + skipped + " skipped (your role can't record that kind)" : "") + ".";
+    refresh();
   };
 }
 /* ---------- Calling team (Dec 9 2026): where "Send to my calling team" sends leads. The member's own team, by email
@@ -7599,7 +7598,7 @@ async function openBlitz(host, rows, opts) {
   // Record permission: for the owners who said yes, so texts and AI calls can go to them
   const permLink = () => {
     const b = el("button", { class: "link", type: "button", text: "Record permission", "data-blitz-perm": "1" });
-    b.onclick = () => { side.textContent = ""; openConsentBulk(side, rows, { onDone: reopen, onClose: () => { side.textContent = ""; } }); };
+    b.onclick = () => { side.textContent = ""; openConsentBulk(side, rows, { onClose: (saved) => { if (saved) reopen(); else side.textContent = ""; } }); };
     return b;
   };
   let group = "";

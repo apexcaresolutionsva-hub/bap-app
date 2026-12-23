@@ -15,11 +15,12 @@ const slice = (src, from, to) => {
 };
 
 test("opt-in saves only with the attestation box ticked, and sends it", () => {
-  const f = slice(html, "function aiOptInForm(", "async function aiCallingPanel(");
+  const f = slice(html, "function aiOptInForm(", "/* ---------- Record permission for many owners");
   assert.match(f, /if \(!attest\.checked\) \{ msg\.textContent = "Check the box to confirm\."; return; \}/);
   assert.match(f, /sb\.rpc\("ai_call_consent_grant", \{[^}]*p_attest: true/);
-  assert.match(f, /prior express written consent/);
-  assert.match(f, /consent-proof/);
+  assert.match(f, /agreed to AI voice calls from me at/);
+  assert.match(f, /p_source: null, p_note: null, p_proof_path: null/);
+  assert.doesNotMatch(f, /consent-proof|type: "file"|el\("select"|type: "date"/);   // BAP doesn't ask members for proof
 });
 
 test("the AI call button is disabled when the server's check fails, and asks before calling", () => {

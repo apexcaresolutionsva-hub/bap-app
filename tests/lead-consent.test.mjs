@@ -56,25 +56,23 @@ test("shows one box each for calls, texts, AI voice calls and mail, ticked from 
   assert.match(txt(host), /Do Not Call, litigator and opt-out checks still apply/);
 });
 
-test("a tick asks how they got consent, won't save without it, then saves and redraws", async () => {
+test("Dec 23 2026: a tick alone saves right away, asks nothing else, and redraws", async () => {
   const s = screen({ status: EMPTY });
   const host = await s.leadConsentBox("L1", s.refresh);
   const cb = box(host, "call"); cb.checked = true; await cb.onchange();
-  assert.equal(s.calls.length, 1, "ticking alone saves nothing");
-  await button(host, "Save").onclick();
-  assert.equal(s.calls.length, 1); assert.match(txt(host), /Write how you got consent first/);
-  howInput(host).value = "  Met the owner in person  ";
-  await button(host, "Save").onclick();
-  assert.deepEqual(s.calls[1], ["lead_consent_set", { p_lead: "L1", p_kind: "call", p_how: "Met the owner in person" }]);
-  assert.equal(s.refreshed, 1);
+  assert.deepEqual(s.calls[1], ["lead_consent_set", { p_lead: "L1", p_kind: "call", p_how: null }]);
+  assert.equal(howInput(host), undefined); assert.equal(s.confirms.length, 0); assert.equal(s.refreshed, 1);
 });
 
-test("cancel leaves the box unticked and saves nothing", async () => {
-  const s = screen({ status: EMPTY });
+test("a note is optional, can be added after the tick, and an empty one isn't saved", async () => {
+  const s = screen({ status: TICKED });
   const host = await s.leadConsentBox("L1", s.refresh);
-  const cb = box(host, "text"); cb.checked = true; await cb.onchange();
-  button(host, "Cancel").onclick();
-  assert.equal(cb.checked, false); assert.equal(s.calls.length, 1);
+  button(host, "Add a note").onclick();
+  await button(host, "Save note").onclick();
+  assert.equal(s.calls.length, 1);
+  howInput(host).value = "  Met the owner in person  ";
+  await button(host, "Save note").onclick();
+  assert.deepEqual(s.calls[1], ["lead_consent_set", { p_lead: "L1", p_kind: "ai_voice", p_how: "Met the owner in person" }]);
 });
 
 test("unticking asks first; saying no keeps the tick", async () => {
@@ -96,9 +94,8 @@ test("a refused save shows the reason and doesn't redraw", async () => {
   const s = screen({ status: EMPTY, fail: "lead_consent_set" });
   const host = await s.leadConsentBox("L1", s.refresh);
   const cb = box(host, "mail"); cb.checked = true; await cb.onchange();
-  howInput(host).value = "Asked for a letter";
-  await button(host, "Save").onclick();
   assert.match(txt(host), /not by an agent/); assert.equal(s.refreshed, 0);
+  assert.equal(cb.checked, false, "a tick that didn't save doesn't stay ticked"); assert.equal(cb.disabled, false);
 });
 
 test("practice mode and a missing migration show nothing and save nothing", async () => {
