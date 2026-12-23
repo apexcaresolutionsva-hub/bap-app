@@ -55,7 +55,7 @@ test("a line is linked once, and never on the Account page itself", () => {
   const m = load();
   const line = new N("span", "Accept the calling and texting terms yourself first.");
   m.acctOutreachLink(line); m.acctOutreachLink(line);
-  assert.equal(line.children.length, 1);
+  assert.deepEqual(line.children.map((c) => c.textContent), ["Open Calling and texting", "Show me how"]);
   assert.equal(m.acctOutreachLink(new N("p", "Accept the calling and texting terms yourself first.", true)), false);
 });
 
@@ -64,10 +64,23 @@ test("a whole panel added at once is scanned down to the message line", () => {
   const box = new N("div"), msg = new N("span", "Accept the calling and texting terms yourself first (Account, Calling and texting).");
   box.append(new N("h3", "Consent"), msg);
   m.acctOutreachScan(box);
-  assert.equal(msg.children.length, 1);
+  assert.equal(msg.children.length, 2);
   assert.equal(box.children.length, 2);
 });
 
 test("the watcher is wired to the page", () => {
   assert.match(html, /new MutationObserver\(\(ms\) => \{[\s\S]{0,400}acctOutreachScan\(n\)/);
+});
+
+test("Dec 22 2026: Training has the how-to page, and its words never set off the link watcher", () => {
+  assert.match(html, /h: "Set up calling and texting", guide: true/);
+  const guide = slice("function outreachGuide(", "function openOutreachGuide(") + slice("function outreachTermsNotice(", "\n}\n");
+  assert.doesNotMatch(guide.replace(/^\s*\/\/.*$/gm, ""), /accept the calling and texting terms|Account, Calling and texting/i);
+});
+
+test("Dec 23 2026: the how-to page matches the one-tick screen and says how to get the AI calling", () => {
+  const guide = slice("function outreachGuide(", "function openOutreachGuide(");
+  for (const w of [/One tick covers every lead you picked/, /Record permission/, /AI seller calls/, /Optional settings/, /Call with AI/, /Call selected/]) assert.match(guide, w);
+  assert.doesNotMatch(guide, /needs their yes in writing|how you got it/);
+  assert.match(html, /text: "Optional settings"/); assert.match(html, /text: "Call with AI"/);   // the page names real buttons
 });

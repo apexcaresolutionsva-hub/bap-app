@@ -30,15 +30,16 @@ const LEADS = [
   { lead_id: "L2", address: "9 Elm Rd", owner: "Sam Lee", can_text: true, can_ai: true, phones: [
     { id: "p3", value: "+19725550111", name: "Sam Lee", owner: true, line_type: "mobile", on_dnc: false, blocked: null, sms: { method: "phone_call", at: "2026-12-01" }, ai: null }] },
 ];
-function screen({ confirmAnswer = true, leads = LEADS, many = {}, fail = null } = {}) {
+function screen({ confirmAnswer = true, leads = LEADS, many = {}, fail = null, missing = () => false } = {}) {
   const calls = [], confirms = [];
   const document = { createElement: (t) => new FakeNode(t), createTextNode: (t) => ({ nodeType: 3, text: t }) };
   const sb = { rpc: async (name, args) => { calls.push([name, args]); return name === "consent_phones" ? { data: leads } : fail ? { error: { message: fail } } : { data: { ok: true, kinds: many } }; },
     storage: { from: () => ({ upload: async () => ({}) }) } };
   const code = slice("const el = (tag, attrs = {}, ...kids) => {", "\n};") + "\n" + slice("const CONSENT_METHODS = {", "};") + "\n" +
-    slice("const rpcErr = ", ";\n") + "\n" + slice("const AI_SOURCES = {", "};") + "\nlet aiOrgId = null;\n" + html.slice(html.indexOf("const BULK_CONSENT = "), html.indexOf("/* ---------- Calling team (Dec 9 2026)"));
-  const fn = new Function("document", "sb", "confirm", "setTimeout", code + "\nreturn { openConsentBulk };");
-  const mod = fn(document, sb, (t) => { confirms.push(t); return confirmAnswer; }, (f) => f());
+    slice("const rpcErr = ", ";\n") + "\n" + slice("const AI_SOURCES = {", "};") + "\nlet aiOrgId = null;\n" + slice("const ACCT_OUTREACH_RE = ", ";\n") + "\n" + html.slice(html.indexOf("const BULK_CONSENT = "), html.indexOf("/* ---------- Calling team (Dec 9 2026)"));
+  const fn = new Function("document", "sb", "confirm", "setTimeout", "outreachMissing", "outreachTermsNotice", "showMeHow", code + "\nreturn { openConsentBulk };");
+  const mod = fn(document, sb, (t) => { confirms.push(t); return confirmAnswer; }, (f) => f(), async () => missing(),
+    (ready) => { const n = new FakeNode("aside"); n.ready = ready; return n; }, () => { const b = new FakeNode("button"); b.textContent = "Show me how"; return b; });
   return { ...mod, calls, confirms };
 }
 const box = (host, id) => all(host).find((n) => n.tag === "input" && n.attrs["data-point"] === id);
@@ -112,4 +113,40 @@ test("Remove permission only offers numbers that have it, and takes it away", as
 test("Pipeline's selection bar and Work this lead both open Record permission", () => {
   assert.match(slice("function updateBulk(keepWork) {", "\nasync function loadPipeline()"), /text: "Record permission"/);
   assert.match(slice("async function openBlitz(", "\n// runs the plan in order"), /openConsentBulk\(side, rows/);
+});
+
+const TERMS = "Accept the calling and texting terms yourself first (Account, Calling and texting).";
+const notice = (host) => all(host).find((n) => n.tag === "aside");
+
+test("with no terms accepted, saving Texts sends nothing, keeps the ticks and shows the step; after accepting it saves", async () => {
+  let no = true;
+  const s = screen({ missing: () => no }); const host = new FakeNode("div");
+  await s.openConsentBulk(host, many(3));
+  assert.ok(all(host).some((n) => n.textContent === "Show me how"));
+  tick(kindBox(host, "ai_voice")); tick(kindBox(host, "text"));
+  await topSave(host).onclick();
+  assert.equal(s.calls.length, 0); assert.ok(notice(host)); assert.match(txt(host), /Nothing was saved yet/);
+  assert.equal(kindBox(host, "text").checked, true); assert.equal(topSave(host).disabled, false);
+  no = false; notice(host).ready(); await topSave(host).onclick();
+  assert.deepEqual(s.calls.map((c) => [c[0], c[1].p_kinds]), [["lead_consent_set_many", ["ai_voice", "text"]]]);
+});
+
+test("AI voice calls, calls and mail save without those terms", async () => {
+  const s = screen({ missing: () => true }); const host = new FakeNode("div");
+  await s.openConsentBulk(host, many(3));
+  for (const k of ["ai_voice", "call", "mail"]) tick(kindBox(host, k));
+  await topSave(host).onclick();
+  assert.equal(s.calls.length, 1); assert.equal(notice(host), undefined);
+});
+
+test("single numbers: texts wait for the terms, and a terms refusal stops at the first number", async () => {
+  for (const missing of [true, false]) {
+    const s = screen({ missing: () => missing, fail: TERMS }); const host = new FakeNode("div");
+    await s.openConsentBulk(host, many(2)); await openNumbers(host);
+    const k = all(host).find((n) => n.attrs["data-kind"] === "sms"); tick(k);
+    tick(box(host, "p1")); tick(box(host, "p3"));
+    await saveBtn(host).onclick();
+    assert.equal(s.calls.filter((c) => c[0] === "text_consent_grant").length, missing ? 0 : 1);
+    assert.ok(notice(host)); assert.equal(box(host, "p1").checked, true);
+  }
 });

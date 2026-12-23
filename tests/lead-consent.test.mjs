@@ -21,7 +21,7 @@ class FakeNode {
 const all = (n) => n && n.children ? [n, ...n.children.flatMap(all)] : [];
 const txt = (n) => n == null ? "" : typeof n === "string" ? n : n.nodeType === 3 ? n.text : (n.textContent || "") + " " + (n.children || []).map(txt).join(" ");
 
-function screen({ status, practice = false, confirmAnswer = true, fail = null } = {}) {
+function screen({ status, practice = false, confirmAnswer = true, fail = null, noTerms = false } = {}) {
   const calls = [], confirms = []; let refreshed = 0;
   const document = { createElement: (t) => new FakeNode(t), createTextNode: (t) => ({ nodeType: 3, text: t }) };
   const sb = { rpc: async (name, args) => { calls.push([name, args]);
@@ -30,8 +30,10 @@ function screen({ status, practice = false, confirmAnswer = true, fail = null } 
     return { data: { ok: true } }; } };
   const code = slice("const el = (tag, attrs = {}, ...kids) => {", "\n};") + "\n" + slice("const rpcErr = ", ";\n") + "\n" +
     slice("const LEAD_CONSENT_KINDS = ", ";\n") + "\n" + slice("async function leadConsentBox(", "\n}\n");
-  const fn = new Function("document", "sb", "confirm", "PRACTICE", "DEMO", "when", code + "\nreturn { leadConsentBox };");
-  const mod = fn(document, sb, (t) => { confirms.push(t); return confirmAnswer; }, practice, false, (t) => "Dec 9");
+  const fn = new Function("document", "sb", "confirm", "PRACTICE", "DEMO", "when", "outreachMissing", "outreachTermsNotice", "showMeHow", code + "\nreturn { leadConsentBox };");
+  const mod = fn(document, sb, (t) => { confirms.push(t); return confirmAnswer; }, practice, false, (t) => "Dec 9", async () => noTerms,
+    (ready, cancel) => { const n = document.createElement("aside"); n.ready = ready; n.cancel = cancel; return n; },
+    () => { const b = document.createElement("button"); b.textContent = "Show me how"; return b; });
   return { ...mod, calls, confirms, refresh: () => { refreshed++; }, get refreshed() { return refreshed; } };
 }
 const box = (host, kind) => all(host).find((n) => n.tag === "input" && n.attrs["data-consent"] === kind);
@@ -109,4 +111,25 @@ test("practice mode and a missing migration show nothing and save nothing", asyn
 
 test("the lead panel shows the consent box", () => {
   assert.match(slice("async function renderPipePanel(", "\n}\n"), /pp\.append\(await leadConsentBox\(L\.id, /);
+});
+
+test("Dec 22 2026: with no terms accepted, a Texts tick says so before saving, then carries on with the same tick", async () => {
+  const s = screen({ status: EMPTY, noTerms: true });
+  const host = await s.leadConsentBox("L1", s.refresh);
+  assert.ok(button(host, "Show me how"));
+  const cb = box(host, "text"); cb.checked = true; await cb.onchange();
+  const n = all(host).find((x) => x.tag === "aside");
+  assert.ok(n, "the notice shows"); assert.equal(s.calls.length, 1);
+  n.ready(); await new Promise((r) => setImmediate(r));
+  assert.deepEqual(s.calls[1], ["lead_consent_set", { p_lead: "L1", p_kind: "text", p_how: null }]); assert.equal(s.refreshed, 1);
+});
+
+test("the other boxes don't need those terms, and Not now unticks Texts", async () => {
+  const s = screen({ status: EMPTY, noTerms: true });
+  const host = await s.leadConsentBox("L1", s.refresh);
+  const c = box(host, "call"); c.checked = true; await c.onchange();
+  assert.equal(all(host).find((x) => x.tag === "aside"), undefined);
+  const t = box(host, "text"); t.checked = true; await t.onchange();
+  all(host).find((x) => x.tag === "aside").cancel();
+  assert.equal(t.checked, false); assert.equal(t.disabled, false);
 });

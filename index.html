@@ -115,6 +115,20 @@ input[data-est] { font-style: italic; border-style: dashed; }
 .ctr { border-top: 1px solid var(--line); padding: 10px 0; font-size: 14px; }
 .ctr .row2 { margin: 6px 0 0; }
 .lvGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 0 0 18px; }
+.howTo { width: min(620px, calc(100% - 20px)); max-height: 88vh; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--ink); overflow-y: auto; }
+.howTo::backdrop { background: rgba(0, 0, 0, .65); color: #fff; }
+.howToBar { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
+.howToBody { padding: 12px 16px 20px; }
+.howToSteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.howToSteps > li { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; }
+.howToSteps .num { width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: var(--brand-ink); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.howToSteps h4 { margin: 3px 0 4px; font-size: 16px; }
+.howToSteps p { margin: 0 0 6px; }
+.howToSteps ul { margin: 0 0 8px; padding-left: 18px; display: grid; gap: 4px; }
+.howToSteps button { padding: 9px 14px; font-size: 14px; }
+.howToNote { margin: 16px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.termsNotice { border-color: var(--brand); padding: 12px; margin: 10px 0; }
+.termsNotice .row2 { gap: 14px; align-items: center; margin: 8px 0 0; }
 .lvCard { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: hidden; display: grid; }
 .lvThumb { position: relative; aspect-ratio: 16 / 9; background: #0d1a2e; color: #fff; border: 0; padding: 0; cursor: pointer; display: block; width: 100%; }
 .lvThumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -4222,6 +4236,7 @@ $("vLearn").onclick = () => setView("learn");
 /* ---------- Training: BAP's how-to videos (YouTube, unlisted). Watched marks stay in this browser only. ---------- */
 const LEARN = [
   { h: "Start here", items: [["ECrrHzPxFVQ", "How to wholesale real estate, step by step", "9:33"]] },
+  { h: "Set up calling and texting", guide: true, items: [] },
   { h: "BAP step by step", items: [
     ["M_nZ_lTmoqk", "Step 1: Welcome to BAP", "0:57"], ["PPA8ENwHGy0", "Step 2: Find leads on the map", "0:57"],
     ["UPF8VB2a4Lk", "Step 3: Nationwide leads", "0:52"], ["sXAuyVcNtOU", "Step 4: Work a lead", "0:57"],
@@ -4242,6 +4257,12 @@ async function renderLearn() {
     if (g.team && !team) continue;
     const grid = el("div", { class: "lvGrid" });
     box.append(el("h3", { style: "margin:4px 0 8px;font-size:15px", text: g.h }), grid);
+    if (g.guide) {
+      const open = el("button", { class: "primary", type: "button", text: "Open the steps" });
+      open.onclick = () => openOutreachGuide();
+      grid.replaceWith(el("div", { class: "panel" }, el("p", { style: "margin:0 0 10px", text: "What to do before you tick that an owner said yes, how one tick covers a whole list, and how to get BAP's AI calling." }), open));
+      continue;
+    }
     for (const [id, title, len, from] of g.items) {
       total++; if (seen[id]) done++;
       const later = from && Date.now() < Date.parse(from);
@@ -5479,7 +5500,7 @@ async function outreachPanel() {
   const r = await sb.rpc("my_outreach_status");
   if (r.error || !r.data) { host.classList.add("hidden"); return; }
   const st = r.data; host.textContent = ""; host.classList.remove("hidden");
-  host.append(el("h3", { style: "margin:0 0 6px", text: "Calling and texting" }));
+  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center;margin:0 0 6px" }, el("h3", { style: "margin:0", text: "Calling and texting" }), showMeHow()));
   if (st.suspended) { host.append(el("p", { class: "msg err", text: "Suspended for your account. Contact BAP." })); return; }
   if (!st.attested) {
     host.append(el("p", { class: "sub", text: "Accept the terms once to call sellers from your phone and text sellers who gave you permission." }));
@@ -5538,11 +5559,11 @@ async function outreachPanel() {
 // Dec 9 2026: every message that sends the member to Account > Calling and texting gets a link straight there ("That should be
 // clickable"). The words often come from the server (RPC errors, crm-dial reasons), so one watcher covers every screen that shows them.
 const ACCT_OUTREACH_RE = /accept the calling and texting terms|Account, Calling and texting/i;
-function openOutreachSettings() {
+function openOutreachSettings(id) {
   setView("acct");
   let tries = 0;
   const t = setInterval(() => {
-    const p = $("acctOutreach");
+    const p = $(typeof id === "string" ? id : "acctOutreach");
     if ((p && !p.classList.contains("hidden")) || ++tries > 40) { clearInterval(t); if (p && p.scrollIntoView) p.scrollIntoView({ behavior: "smooth", block: "start" }); }
   }, 150);
 }
@@ -5553,8 +5574,94 @@ function acctOutreachLink(node) {
   if (node.closest && node.closest("#acct")) return false;   // already on the Account page
   const a = el("button", { class: "link", type: "button", "data-acct-outreach": "1", text: "Open Calling and texting" });
   a.onclick = (e) => { if (e && e.preventDefault) e.preventDefault(); openOutreachSettings(); };
-  node.append(" ", a);
+  node.append(" ", a, " ", showMeHow());
   return true;
+}
+/* ---------- Set up calling and texting: the how-to page (Dec 22 2026: "That needs to be an instruction page... it needs a link
+   from the page where they're trying to do it"). One copy of the steps, opened from Training and from every place a member ticks
+   permission. It opens over the screen, so ticks already made stay put. ---------- */
+const OUTREACH_VIDEO = "";   // YouTube id of the how-to video, once there is one; it then shows above the steps
+function showMeHow(onTerms) {
+  const b = el("button", { class: "link", type: "button", "data-show-how": "1", text: "Show me how" });
+  b.onclick = (e) => { if (e && e.preventDefault) e.preventDefault(); openOutreachGuide(onTerms); };
+  return b;
+}
+// leave(fn): closes the page first when it's open over another screen. onTerms: accept right there instead of going to Account
+function outreachGuide(leave, onTerms) {
+  const btn = (text, fn) => { const b = el("button", { class: "ghost small", type: "button", text }); b.onclick = () => leave(fn); return b; };
+  const b = (t) => el("b", { text: t });
+  const step = (n, title, ...kids) => el("li", {}, el("span", { class: "num", "aria-hidden": "true", text: String(n) }), el("div", {}, el("h4", { text: title }), ...kids));
+  return el("div", { class: "howToBody" },
+    OUTREACH_VIDEO ? el("iframe", { src: "https://www.youtube-nocookie.com/embed/" + OUTREACH_VIDEO + "?rel=0&modestbranding=1", title: "How to set up calling and texting", allow: "encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "", loading: "lazy", style: "width:100%;aspect-ratio:16/9;border:0;margin:0 0 12px" }) : null,
+    el("p", { class: "sub", style: "margin:0 0 14px", text: "You do step 1 once. Text ticks won't save until it's done." }),
+    el("ol", { class: "howToSteps" },
+      step(1, "Accept the terms",
+        el("p", {}, "Open ", b("Account"), " and scroll to ", b("Calling and texting"), "."),
+        el("ul", {}, el("li", {}, "Tick ", b("Calls"), ", ", b("Texts"), " or both."), el("li", {}, "Pick the states you work in."),
+          el("li", {}, "Read the terms, tick the box, then press ", b("Save and accept"), ".")),
+        el("p", { class: "sub", text: "Your company's owner or an admin goes first. Then each teammate who calls or texts accepts once, from their own login." }),
+        btn(onTerms ? "Accept them here" : "Take me there", onTerms || (() => openOutreachSettings()))),
+      step(2, "Get the owner's yes",
+        el("p", {}, "Only tick an owner who told you yes. BAP won't ask how, or ask for proof, but keep your own in case you ever need it."),
+        el("p", { class: "sub", text: "A skip-traced number, a list you bought or an owner who never answered isn't a yes." })),
+      step(3, "Tick it and save",
+        el("p", {}, b("For a list: "), "in ", b("Pipeline"), ", select the leads and press ", b("Record permission"), ". Tick each line that's true, then save. One tick covers every lead you picked."),
+        el("p", {}, b("For one lead: "), "open it and tick the ", b("Consent"), " box. It saves right away."),
+        el("ul", {}, el("li", {}, b("AI voice calls: "), "BAP's AI can call them. BAP's terms call for a written OK for these."),
+          el("li", {}, b("Texts: "), "you can text them. It doesn't cover AI calls."),
+          el("li", {}, b("Calls: "), "a person on your team can call them."),
+          el("li", {}, b("Mail: "), "letters and postcards.")),
+        el("p", { class: "sub", text: "BAP saves your name and the day you ticked." })),
+      step(4, "Get BAP's AI calling",
+        el("ul", {}, el("li", {}, "In ", b("Account"), ", find ", b("AI seller calls"), " and press ", b("Optional settings"), " (or ", b("Change settings"), ")."),
+          el("li", {}, "Add your business name, read the AI calling terms, tick the box and press ", b("Save settings"), ". Your owner or an admin does this once."),
+          el("li", {}, "Open a lead you ticked for AI voice calls and press ", b("Call with AI"), " by the number.")),
+        el("p", {}, b("Call selected"), " in Pipeline is different. It dials owners for you to talk to, not the AI."),
+        el("p", { class: "sub", text: "The AI makes up to 10 calls a day for your team, and never to a number on a Do Not Call list. Until your own number is connected, it only practices and calls nobody." }),
+        btn("Set up AI calls", () => openOutreachSettings("acctAiCalling"))),
+      step(5, "Let your seller form do it for you",
+        el("p", {}, "Send owners your seller form. When they tick yes to calls or texts on it, BAP saves that by itself."),
+        el("p", { class: "sub", text: "It's in Account, under AI seller calls. The boxes start empty, and the owner ticks them." }),
+        btn("Find my seller form", () => openOutreachSettings("acctAiCalling")))),
+    el("div", { class: "howToNote" }, el("p", { style: "margin:0 0 6px" }, b("If BAP won't save a text tick, "), "do step 1, then press Save again. Your ticks stay where they are."),
+      el("p", { class: "sub", style: "margin:0", text: "BAP still checks Do Not Call lists, stop requests and calling hours. Real texts also need your own texting number, set up in Account under Calling and texting." })));
+}
+function openOutreachGuide(onTerms) {
+  const d = el("dialog", { class: "howTo", "aria-label": "Set up calling and texting" });
+  const close = el("button", { class: "ghost small", type: "button", text: "Close" });
+  const shut = () => { if (d.close) d.close(); d.remove(); };
+  close.onclick = shut;
+  d.onclick = (e) => { if (e.target === d) shut(); };   // a tap outside the page
+  d.onclose = () => d.remove();                          // Esc or the phone's back gesture
+  d.append(el("div", { class: "howToBar" }, el("b", { text: "Set up calling and texting" }), close), outreachGuide((fn) => { shut(); fn(); }, onTerms));
+  document.body.append(d);
+  if (d.showModal) d.showModal(); else d.setAttribute("open", "");
+  d.scrollTop = 0;
+  return d;
+}
+// true only when BAP is sure this person hasn't accepted the terms; when it can't tell, the server still decides
+async function outreachMissing() {
+  if (PRACTICE || DEMO) return false;
+  try { const r = await sb.rpc("my_outreach_status"); return !r.error && !!r.data && r.data.personal_ok === false; } catch (e) { return false; }
+}
+// Shown where the member ticks, before anything is sent (Dec 22 2026: every tick was tried and refused one by one)
+function outreachTermsNotice(onReady, onCancel) {
+  const box = el("div", { class: "panel termsNotice", "data-terms-notice": "1", role: "alert" });
+  const start = el("button", { class: "primary", type: "button", text: "Read and accept the terms" });
+  let opened = false;
+  const open = async () => {
+    if (opened) return; opened = true;
+    start.disabled = true;
+    const f = await outreachTermsForm(() => { box.remove(); onReady(); });
+    start.remove(); box.append(f);
+  };
+  start.onclick = open;
+  const no = onCancel ? el("button", { class: "link", type: "button", text: "Not now" }) : null;
+  if (no) no.onclick = () => { box.remove(); onCancel(); };
+  box.append(el("b", { text: "One step first" }),
+    el("p", { style: "margin:4px 0 0", text: "BAP can't save permission to text until you accept its calling and texting terms. You do this once, and your ticks stay here." }),
+    el("div", { class: "row2" }, start, showMeHow(open), no));
+  return box;
 }
 function acctOutreachScan(root) {
   if (!root || root.nodeType !== 1 || !ACCT_OUTREACH_RE.test(root.textContent || "")) return;
@@ -6083,14 +6190,20 @@ function consentForm(ph, refresh) {
   const attest = el("input", { type: "checkbox" });
   const save = el("button", { class: "primary small", type: "button", text: "Save permission" });
   const msg = el("span", { class: "sub", role: "status" });
+  const gate = el("div");
   const f = el("div", { class: "panel", style: "width:100%;margin-top:6px;padding:10px" },
     el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest,
       el("span", { text: "I confirm " + (ph.name || "this person") + " gave me permission to text " + ph.value +
         " about their property. I'm responsible for having this permission and will stop if they say STOP." })),
-    el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
+    gate, el("div", { class: "row2", style: "margin-top:8px" }, save, msg, showMeHow()));
   save.onclick = async () => {
     if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
     save.disabled = true; msg.textContent = "Saving…";
+    if (await outreachMissing()) {
+      save.disabled = false; msg.textContent = "Not saved yet.";
+      gate.textContent = ""; gate.append(outreachTermsNotice(() => { msg.textContent = "Terms accepted. Press Save permission again."; }));
+      return;
+    }
     const r = await sb.rpc("text_consent_grant", { p_point: ph.id, p_method: null, p_evidence: null, p_attest: true });
     save.disabled = false;
     if (r.error) { msg.textContent = rpcErr(r); return; }
@@ -6111,7 +6224,7 @@ async function leadConsentBox(leadId, refresh) {
   if (r.error || !r.data) return box;   // before migration 139, or a lead this member can't see: show nothing
   const cur = r.data.current || {}, hist = Array.isArray(r.data.history) ? r.data.history : [];
   const msg = el("span", { class: "sub", role: "status" });
-  box.append(el("h3", { text: "Consent", style: "margin:0 0 4px" }),
+  box.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center;margin:0 0 4px" }, el("h3", { text: "Consent", style: "margin:0" }), showMeHow()),
     el("p", { class: "sub", style: "margin:0 0 6px", text: "Tick what this owner said yes to. The tick saves right away, with your name and the time." }));
   for (const [kind, label] of LEAD_CONSENT_KINDS) {
     const c = cur[kind];
@@ -6139,7 +6252,17 @@ async function leadConsentBox(leadId, refresh) {
       line.append(el("div", { style: "margin-left:26px" }, add));
     }
     cb.onchange = async () => {
-      if (cb.checked) { await saveTick(null); return; }
+      if (cb.checked) {
+        // texts need the terms first: say so here, then save the same tick once they're accepted
+        if (kind === "text") {
+          cb.disabled = true;
+          if (await outreachMissing()) {
+            line.append(outreachTermsNotice(() => saveTick(null), () => { cb.checked = false; cb.disabled = false; }));
+            return;
+          }
+        }
+        await saveTick(null); return;
+      }
       if (!confirm("Untick consent to " + label.toLowerCase() + "? BAP stops treating this owner as having said yes. The history is kept.")) { cb.checked = true; return; }
       cb.disabled = true; msg.className = "sub"; msg.textContent = "Saving…";
       const x = await sb.rpc("lead_consent_revoke", { p_lead: leadId, p_kind: kind, p_note: null });
@@ -6234,7 +6357,7 @@ function aiOptInForm(ph, refresh) {   // Dec 23 2026: the tick and nothing else;
     el("label", { style: "display:flex;gap:8px;align-items:flex-start;margin-top:8px" }, attest,
       el("span", { text: (ph.name || "This person") + " agreed to AI voice calls from me at " + ph.value + ". I'm responsible for having this permission and will stop if they say stop." })),
     el("p", { class: "note", text: CONSENT_NOTE }),
-    el("div", { class: "row2", style: "margin-top:8px" }, save, msg));
+    el("div", { class: "row2", style: "margin-top:8px" }, save, msg, showMeHow()));
   save.onclick = async () => {
     if (!attest.checked) { msg.textContent = "Check the box to confirm."; return; }
     save.disabled = true; msg.textContent = "Saving…";
@@ -6287,26 +6410,37 @@ async function openConsentBulk(host, rows, opts) {
   close.onclick = () => { box.remove(); if (opts.onClose) opts.onClose(saved); };
   const flex = "display:flex;gap:10px;align-items:flex-start;margin:10px 0;font-size:15px;color:var(--ink)";
   const ticks = new Map(), save = el("button", { class: "primary", type: "button", text: "Save" }), msg = el("p", { class: "sub", role: "status" }), result = el("div", { role: "status" });
+  // texts need the terms first: shown next to Save, with the ticks left as they are
+  const gate = el("div");
+  let notice = null;
+  const needTerms = () => {
+    notice = notice || outreachTermsNotice(() => { notice = null; msg.className = "sub"; msg.textContent = "Terms accepted. Press Save again."; });
+    gate.append(notice);
+  };
   const refresh = () => {
     save.disabled = ![...ticks.values()].some((c) => c.checked);
     save.textContent = "Save for " + (n === 1 ? "this lead" : "these " + n + " leads");
   };
   box.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" },
     el("h3", { style: "margin:0", text: "Record permission" + (n > 1 ? " for " + n + " leads" : "") }), close),
-    el("p", { class: "sub", style: "margin:4px 0", text: "Tick what's true, then Save. Your tick is all BAP needs. It's saved with your name and today's date: the day you ticked, not the day they agreed." }));
+    el("p", { class: "sub", style: "margin:4px 0", text: "Tick what's true, then Save. Your tick is all BAP needs. It's saved with your name and today's date: the day you ticked, not the day they agreed." }), showMeHow());
   for (const [kind, label] of BULK_CONSENT) {
     const cb = el("input", { type: "checkbox", "data-bulk-kind": kind, style: "width:20px;height:20px;flex:none;margin:1px 0 0" });
     cb.onchange = refresh; ticks.set(kind, cb);
     box.append(el("label", { style: flex }, cb, el("span", { text: consentLine(n, label) })));
   }
-  box.append(el("div", { class: "row2", style: "margin-top:8px" }, save), msg, result,
+  box.append(gate, el("div", { class: "row2", style: "margin-top:8px" }, save), msg, result,
     el("p", { class: "note", text: CONSENT_NOTE }));
   refresh();
   save.onclick = async () => {
     const kinds = [...ticks].filter(([, c]) => c.checked).map(([k]) => k);
     if (!kinds.length || save.disabled) return;
     save.disabled = true; for (const c of ticks.values()) c.disabled = true;
-    result.textContent = ""; msg.className = "sub";
+    result.textContent = ""; msg.className = "sub"; msg.textContent = "Saving…";
+    if (kinds.includes("text") && await outreachMissing()) {
+      for (const c of ticks.values()) c.disabled = false;
+      refresh(); needTerms(); msg.textContent = "Nothing was saved yet. Your ticks are still here."; return;
+    }
     const ids = rows.map((x) => x.lead_id), total = {}; let done = 0, err = "", practice = false;
     for (let i = 0; i < ids.length; i += 25) {
       msg.textContent = "Saving " + Math.min(i + 25, n) + " of " + n + "…";
@@ -6318,6 +6452,7 @@ async function openConsentBulk(host, rows, opts) {
     for (const c of ticks.values()) c.disabled = false;
     refresh();
     if (done && !practice) saved = true;
+    if (err && ACCT_OUTREACH_RE.test(err)) needTerms();
     if (err) { msg.className = "msg err"; msg.textContent = (done ? "Saved the first " + done + " of " + n + " leads, then stopped. Press Save again to finish. " : "Nothing was saved. ") + err; }
     else { msg.textContent = practice ? "Practice mode: nothing was saved." : ""; for (const c of ticks.values()) c.checked = false; refresh(); }
     for (const [k] of BULK_CONSENT) if (total[k]) result.append(el("p", { style: "margin:6px 0", text: consentResultText(k, total[k]) }));
@@ -6366,7 +6501,13 @@ async function consentByNumber(box, rows, onSaved) {
   const line = el("p", { style: "margin:10px 0 4px;font-weight:600" });
   const save = el("button", { class: "primary", type: "button", text: "Save" });
   const msg = el("p", { class: "sub", role: "status" });
-  body.append(list, line, el("div", { class: "row2", style: "margin-top:8px" }, save), msg);
+  const gate = el("div");
+  let notice = null;
+  const needTerms = () => {
+    notice = notice || outreachTermsNotice(() => { notice = null; msg.textContent = "Terms accepted. Press Save again."; });
+    gate.append(notice);
+  };
+  body.append(list, line, gate, el("div", { class: "row2", style: "margin-top:8px" }, save), msg);
   const kinds = () => [wText.checked ? "sms" : null, wAi.checked && canAi ? "ai_call" : null].filter(Boolean);
   const names = (k) => k.map((x) => (x === "sms" ? "texts" : "AI voice calls")).join(" and ");
   function refresh() {
@@ -6396,8 +6537,9 @@ async function consentByNumber(box, rows, onSaved) {
     const add = mode.value === "add", k = kinds(), picked = [...ticks.values()].filter((t) => t.cb.checked);
     if (!picked.length || !k.length || save.disabled) return;
     save.disabled = true;
+    if (add && k.includes("sms") && await outreachMissing()) { refresh(); needTerms(); msg.textContent = "Nothing was saved yet. Your ticks are still here."; return; }
     let ok = 0, bad = 0, skipped = 0, why = "";
-    for (let i = 0; i < picked.length; i++) {
+    for (let i = 0, stop = false; i < picked.length && !stop; i++) {
       const t = picked[i], h = have.get(t.ph.id);
       msg.textContent = (add ? "Saving " : "Removing ") + (i + 1) + " of " + picked.length + "…";
       for (const kind of k) {
@@ -6409,6 +6551,8 @@ async function consentByNumber(box, rows, onSaved) {
                  : await sb.rpc("text_consent_revoke", { p_point: t.ph.id, p_note: null }))
           : (add ? await sb.rpc("ai_call_consent_grant", { p_point: t.ph.id, p_source: null, p_note: null, p_proof_path: null, p_attest: true })
                  : await sb.rpc("ai_call_consent_revoke", { p_point: t.ph.id, p_note: null }));
+        // the terms would refuse every number the same way, so stop at the first one
+        if (x.error && ACCT_OUTREACH_RE.test(rpcErr(x))) { bad++; why = "stopped until the terms are accepted"; stop = true; needTerms(); break; }
         if (x.error) { bad++; why = why || rpcErr(x); } else { ok++; h[sms ? "sms" : "ai"] = add; t.cb.checked = false; }
       }
     }
