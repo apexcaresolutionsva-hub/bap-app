@@ -1464,15 +1464,23 @@ async function showApp(user) {
   sendAttr(user);
   sendAmb(user);
 }
-$("authSwap").onclick = () => {
-  signUp = !signUp;
-  $("authTitle").textContent = signUp ? "Create your account" : "Sign in to your leads";
+// New visitors open on "Create your free account"; members on this device, links that end in #signin, a return from Stripe
+// and an email link that didn't work open on sign-in. To go back to sign-in first for everyone: make this return false.
+function startOnSignUp() {
+  if (authLinkErr || /^#(signin|billing)/.test(location.hash)) return false;
+  try { return !(localStorage.getItem("bapMember") || localStorage.getItem("bapAttrSent")); } catch (e) { return true; }
+}
+function rememberMember() { try { localStorage.setItem("bapMember", "1"); } catch (e) { /* private mode */ } }
+function setAuthMode(on) {
+  signUp = !!on;
+  $("authTitle").textContent = signUp ? "Create your free account" : "Sign in to your leads";
   $("authBtn").textContent = signUp ? "Create account" : "Sign in";
-  $("authSwap").textContent = signUp ? "I already have an account" : "Create an account instead"; $("authForgot").classList.toggle("hidden", signUp);
+  $("authSwap").textContent = signUp ? "Already have one? Sign in" : "Create an account instead"; $("authForgot").classList.toggle("hidden", signUp);
   $("password").autocomplete = signUp ? "new-password" : "current-password";
   $("heardRow").classList.toggle("hidden", !signUp);
   $("authMsg").textContent = ""; showResend(false);
-};
+}
+$("authSwap").onclick = () => setAuthMode(!signUp);
 function showResend(on) { $("authResendRow").classList.toggle("hidden", !on); }
 function showLinkErr() {
   if (!authLinkErr) return;
@@ -1495,14 +1503,27 @@ function signupAttr() {
   try { if (x) localStorage.setItem("bapAttr", JSON.stringify(x)); localStorage.removeItem("bapAttrSent"); } catch (e) { /* private mode */ }
   return x ? { bap_attr: x } : {};
 }
+// Creating an account with an email that already has one: Supabase sends no email and answers with an empty identities list
+// (or an "already registered" error), so a member who types their login on the create screen would wait for mail that never comes
+const alreadyMember = (res) => !!res && (res.error ? res.error.code === "user_already_exists" || /already registered/i.test(res.error.message || "")
+  : !!(res.data && !res.data.session && res.data.user && Array.isArray(res.data.user.identities) && !res.data.user.identities.length));
 const notConfirmed = (err) => !!err && (err.code === "email_not_confirmed" || /not confirmed/i.test(err.message || ""));
 $("authForm").onsubmit = async (e) => {
   e.preventDefault();
   const email = $("email").value.trim(), password = $("password").value;
   $("authMsg").className = "msg"; $("authMsg").textContent = signUp ? "Creating account…" : "Signing in…";
-  const res = signUp
+  let res = signUp
     ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname, data: signupAttr() } })
     : await sb.auth.signInWithPassword({ email, password });
+  if (signUp && alreadyMember(res)) {   // they have an account: sign them in with what they typed
+    res = await sb.auth.signInWithPassword({ email, password });
+    setAuthMode(false);
+    if (res.error && !notConfirmed(res.error)) {
+      $("authMsg").className = "msg err";
+      $("authMsg").textContent = "That email already has a BAP account, but the password didn't match. Try again, or tap Forgot your password.";
+      return;
+    }
+  }
   if (notConfirmed(res.error)) {
     // Right password, unconfirmed email: send a fresh link now so an expired or lost one never locks anyone out
     showResend(true);
@@ -1514,7 +1535,7 @@ $("authForm").onsubmit = async (e) => {
     return;
   }
   if (res.error) { $("authMsg").className = "msg err"; $("authMsg").textContent = res.error.message; return; }
-  if (signUp && !res.data.session) { $("authMsg").textContent = "Check your email for a confirmation link (and your spam folder), then sign in here."; showResend(true); return; }
+  if (signUp && !res.data.session) { rememberMember(); setAuthMode(false); $("authMsg").className = "msg"; $("authMsg").textContent = "Check your email for a confirmation link (and your spam folder), then sign in here."; showResend(true); return; }
   $("authMsg").textContent = ""; showResend(false);
 };
 $("authResend").onclick = async () => {
@@ -1547,6 +1568,8 @@ sb.auth.onAuthStateChange((_evt, session) => {
   if (DEMO && !session) { startDemo(); return; }           // demo link: temporary private session, then this runs again
   if (session && _evt === "PASSWORD_RECOVERY") { acctRecovery = true; pendingView = "acct"; }
   if (session && /^#billing/.test(location.hash)) pendingView = "acct";
+  if (session && !session.user.is_anonymous) rememberMember();
+  if (!session && $("auth").classList.contains("hidden")) setAuthMode(startOnSignUp());   // only when the screen opens, not while they're typing
   session ? showApp(session.user) : showAuth();
   if (session && pendingView) setTimeout(() => { if (pendingView) setView(pendingView); }, 300);   // back from Stripe Checkout / portal
   if (DEMO && session) {
@@ -1555,7 +1578,7 @@ sb.auth.onAuthStateChange((_evt, session) => {
     if (!toured) setTimeout(() => demoTour(0), 1200);
   }
 });
-window.addEventListener("hashchange", () => { if (/^#deal\//.test(location.hash) || location.hash === "#join") location.reload(); });
+window.addEventListener("hashchange", () => { if (/^#deal\//.test(location.hash) || location.hash === "#join") location.reload(); else if (location.hash === "#signin" && !$("auth").classList.contains("hidden")) setAuthMode(false); });
 
 /* ---------- filters ---------- */
 async function loadCounties() {
