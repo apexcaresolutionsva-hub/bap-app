@@ -78,3 +78,10 @@ test("a free account that ran out of unlocks, and the demo, both have a way on",
   assert.match(html, /acc\.reason === "monthly"\) box\.append\([^\n]*You get 10 more on the 1st[^\n]*\n[^\n]*See plans/);
   assert.match(html, /text: "Create a free account", onclick: leaveDemo/);
 });
+
+test("the lead list never depends on the map loading", () => {
+  const f = html.slice(html.indexOf("function initMap()"), html.indexOf('$("listBtn").onclick = openList'));
+  assert.match(f, /try \{ leadMap = new maplibregl\.Map/);
+  assert.match(f, /catch \(e\) \{ leadMap = null;[^\n]*openList\(\)/);
+  assert.match(f, /if \(!mapReady\) \{[^\n]*\$\("listBtn"\)\.disabled = false/);
+});
