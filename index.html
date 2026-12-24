@@ -1325,6 +1325,51 @@ let shownFor = null;
 // brand ambassador link (?amb=CODE): remembered here, applied to the workspace after sign-in
 try { const c = new URLSearchParams(location.search).get("amb"); if (c) localStorage.setItem("bapAmb", c.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 20)); } catch (e) { /* private mode */ }
 try { const j = new URLSearchParams(location.search).get("join"); if (j) localStorage.setItem("bapJoin", j.replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 30)); } catch (e) { /* private mode */ }
+/* ---------- county links: app.buybap.com/?county=MI|Wayne%20County, from the county picker and county pages on buybap.com ----------
+   The county is kept while they sign up (on this device, and on the new account in case the confirmation email is opened on
+   another one), then BAP opens on that county's leads. us-counties.json lists every US county: state, name, center, radius in km. */
+const COUNTY_DAYS = 30;
+function parseCounty(v) { const m = /^\s*([A-Za-z]{2})\|([\p{L}.'\u2019 -]{2,50})\s*$/u.exec(String(v || "")); return m ? { st: m[1].toUpperCase(), name: m[2].replace(/\s+/g, " ").trim() } : null; }
+try { const c = parseCounty(new URLSearchParams(location.search).get("county")); if (c) { localStorage.setItem("bapCounty", JSON.stringify({ ...c, at: Date.now() })); localStorage.removeItem("bapCountyDone"); } } catch (e) { /* private mode */ }
+function pendingCounty(user) {
+  try {
+    const c = JSON.parse(localStorage.getItem("bapCounty") || "null");
+    if (c && c.st && c.name && Date.now() - c.at < COUNTY_DAYS * 864e5) return { st: c.st, name: c.name };
+    const m = user && user.user_metadata, made = user && user.created_at ? new Date(user.created_at).getTime() : 0;   // confirmed on another device
+    if (m && m.bap_county && Date.now() - made < 3 * 864e5 && !localStorage.getItem("bapCountyDone")) return parseCounty(m.bap_county);
+  } catch (e) { /* private mode */ }
+  return null;
+}
+// "St. Louis City", "Suffolk city" and "Denton County" are written several ways in county records; these two put them side by side
+const countyKey = (n) => String(n || "").toLowerCase().replace(/\s+(city and borough|county|parish|city|borough|municipality|census area)$/, "").replace(/^saint\s/, "st ").replace(/[^a-z0-9\u00f1]/g, "");
+const isCityName = (n) => /\scity$/i.test(String(n || ""));
+let countyRows = null, countyRowsAsk = null;
+function loadCountyRows() {
+  if (countyRows) return Promise.resolve(countyRows);
+  if (!countyRowsAsk) countyRowsAsk = fetch("us-counties.json").then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then((j) => (countyRows = j)).catch(() => { countyRowsAsk = null; return []; });
+  return countyRowsAsk;
+}
+// the county in the list for a state and name; where a city and a county share a name (Baltimore, St. Louis), "city" decides
+function findCounty(rows, st, name) {
+  const same = (rows || []).filter((r) => r[0] === st && countyKey(r[1]) === countyKey(name));
+  return same.length < 2 ? same[0] || null : same.find((r) => isCityName(r[1]) === isCityName(name)) || same[0];
+}
+// the app's own names for that county ("MI|Wayne"), out of the county filter's values
+function countyValues(rows, row, values) {
+  return values.filter((v) => { const [st, n] = String(v).split("|"); return n && findCounty(rows, st, n) === row; });
+}
+// The map box around the picked counties. With it the database reads only that part of the map; a small county without it
+// means reading every lead in the country, which can run past the time limit. null = no box (a county we can't place, or picks far apart)
+function countyBox(rows, values) {
+  let w = 180, s = 90, e = -180, n = -90;
+  for (const v of values || []) {
+    const [st, nm] = String(v).split("|"), r = nm && findCounty(rows, st, nm); if (!r) return null;
+    const dy = r[4] * 1.3 / 111, dx = dy / Math.cos(r[2] * Math.PI / 180);
+    w = Math.min(w, r[3] - dx); e = Math.max(e, r[3] + dx); s = Math.min(s, r[2] - dy); n = Math.max(n, r[2] + dy);
+  }
+  return e > w && w > -180 && e < 180 && (values.length === 1 || (e - w < 6 && n - s < 6)) ? { p_west: w, p_south: s, p_east: e, p_north: n } : null;
+}
 async function sendAmb(user) {
   try { if (!user.is_anonymous && localStorage.getItem("bapJoin")) setTimeout(() => { try { setView("acct"); } catch (e) { /* not ready */ } }, 1500); } catch (e) { /* private mode */ }
   try {
@@ -1452,6 +1497,11 @@ async function showApp(user) {
     const pv = pendingView; pendingView = null;
     myGoal = PRACTICE || user.is_anonymous ? undefined : await loadGoal();
     arrangeTabs(myGoal);
+    const cty = PRACTICE || pv || user.is_anonymous ? null : pendingCounty(user);
+    if (cty) {   // came for one county: straight to its leads (what they want to do in BAP is asked next time)
+      setView("leads", true); try { history.replaceState({ bapView: "leads" }, "", location.pathname); } catch (e) { /* ignore */ }
+      openCounty(cty); sendAttr(user); sendAmb(user); return;
+    }
     if (myGoal === null && !pv) { askGoal(); setTimeout(() => tourOffer(user), 1500); sendAttr(user); sendAmb(user); return; }   // first sign-in: ask what they want to do, once
     let last = null, lead = null;   // reopen where you left off (within 12 hours)
     try { last = JSON.parse(localStorage.getItem("bapLastView") || "null"); lead = JSON.parse(localStorage.getItem("bapLastLead") || "null"); } catch (e) { /* ignore */ }
@@ -1474,6 +1524,9 @@ function rememberMember() { try { localStorage.setItem("bapMember", "1"); } catc
 function setAuthMode(on) {
   signUp = !!on;
   $("authTitle").textContent = signUp ? "Create your free account" : "Sign in to your leads";
+  const cty = pendingCounty();   // they picked a county on buybap.com: say it's next
+  $("authBlurb").textContent = cty ? "Next: leads in " + cty.name + ", " + cty.st + "." + (signUp ? " Free plan. No card. Unlock 10 leads a month." : "")
+    : "Foreclosure notices, unpaid taxes and code violations from county and city records, scored and ready to work.";
   $("authBtn").textContent = signUp ? "Create account" : "Sign in";
   $("authSwap").textContent = signUp ? "Already have one? Sign in" : "Create an account instead"; $("authForgot").classList.toggle("hidden", signUp);
   $("password").autocomplete = signUp ? "new-password" : "current-password";
@@ -1501,7 +1554,8 @@ function signupAttr() {
   const heard = ($("heard") && $("heard").value || "").slice(0, 40);
   if (heard) { x = x || { at: new Date().toISOString(), landing: (location.pathname + location.hash).slice(0, 80) }; x.heard = heard; }
   try { if (x) localStorage.setItem("bapAttr", JSON.stringify(x)); localStorage.removeItem("bapAttrSent"); } catch (e) { /* private mode */ }
-  return x ? { bap_attr: x } : {};
+  let c = null; try { c = JSON.parse(localStorage.getItem("bapCounty") || "null"); } catch (e) { /* private mode */ }
+  return { ...(x ? { bap_attr: x } : {}), ...(c && c.name ? { bap_county: c.st + "|" + c.name } : {}) };
 }
 // Creating an account with an email that already has one: Supabase sends no email and answers with an empty identities list
 // (or an "already registered" error), so a member who types their login on the create screen would wait for mail that never comes
@@ -2395,7 +2449,8 @@ function initMap() {
       showMapCard(new maplibregl.Popup({ offset: 12, maxWidth: "300px" }).setLngLat(e.features[0].geometry.coordinates).setDOMContent(mapCard(it)));
     });
     leadMap.on("moveend", () => { clearTimeout(lotTimer); lotTimer = setTimeout(loadLotLines, 250); });
-    leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters()); if (listOpen) { state.page = 0; search(); } }, 300); });
+    leadMap.on("moveend", () => { clearTimeout(mapTimer); mapTimer = setTimeout(() => { refreshMap(); updateFacets(filters());
+      if (listOpen && (!checked("fCounties").length || $("sort").value === "nearest")) { state.page = 0; search(); } }, 300); });   // a picked county's list stays the same
     mapReady = true; refreshMap(); updateFacets(filters()); loadLotLines();
     sb.rpc("map_coverage").then(({ data }) => {
       if (data && data.leads && data.approx > 0) {
@@ -3051,7 +3106,7 @@ async function loadMarkets() {
   } catch (e) { /* the list keeps "Entire US" */ }
   let k = null; try { k = localStorage.getItem("bapMarket"); } catch (e) { /* private mode */ }
   if (k && MARKETS[k] && MARKETS[k].alias) k = MARKETS[k].alias;
-  if (k && MARKETS[k]) { sel.value = k; if (leadMap) leadMap.fitBounds(MARKETS[k].b, { padding: 20, duration: 0 }); }
+  if (k && MARKETS[k] && !countyShown) { sel.value = k; if (leadMap) leadMap.fitBounds(MARKETS[k].b, { padding: 20, duration: 0 }); }
 }
 $("marketSel").onchange = () => {
   const m = MARKETS[$("marketSel").value];
@@ -3733,6 +3788,7 @@ function rpcArgs(f, limit, offset) {
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null,
     ...(leadMap && mapReady && listOpen && !f.counties.length ? (({ p_west, p_south, p_east, p_north }) => ({ p_west, p_south, p_east, p_north }))(mapArgs(f)) : {}),
     ...(f.sort === "nearest" && leadMap && mapReady ? { p_sort: "score", ...(NEAREST_OK ? { p_sort: "nearest", p_cx: leadMap.getCenter().lng, p_cy: leadMap.getCenter().lat } : {}) } : {}),
+    ...(f.counties.length && countyRows ? countyBox(countyRows, f.counties) || {} : {}),
     p_area: (typeof drawArea !== "undefined" && drawArea) ? JSON.stringify(drawArea) : null,
     ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
 }
@@ -3740,6 +3796,7 @@ async function search() {
   const f = filters();
   updateFacets(f);
   $("count").textContent = "Loading…";
+  if (f.counties.length) await loadCountyRows();
   let { data, error } = await sb.rpc("lead_search", rpcArgs(f, PAGE, state.page * PAGE));
   if (error && NEAREST_OK && f.sort === "nearest" && /p_cx|function|schema cache/i.test(error.message)) {
     NEAREST_OK = false; ({ data, error } = await sb.rpc("lead_search", rpcArgs(f, PAGE, state.page * PAGE)));
@@ -3764,6 +3821,8 @@ function saleCell(d) {
 }
 function render() {
   const tb = $("rows"); tb.textContent = "";
+  // free accounts get the list without owners and house numbers until a lead is opened: say that, not "Not on file"
+  const hidden = state.rows.length > 0 && state.rows.every((r) => !r.owner_name && !/^\s*\d/.test(r.address_line || ""));
   const from = state.total ? state.page * PAGE + 1 : 0, to = state.page * PAGE + state.rows.length;
   $("count").textContent = state.total.toLocaleString("en-US") + (state.total === 1 ? " lead" : " leads");
   $("empty").classList.toggle("hidden", state.rows.length > 0);
@@ -3781,7 +3840,7 @@ function render() {
       el("td", {}, scoreBadge(r.motivation_score)),
       el("td", {}, el("div", { class: "addr", text: r.address_line || "Address unknown" }),
         el("div", { class: "sub", text: [[r.city, r.zip].filter(Boolean).join(" "), r.county + " County"].filter(Boolean).join(", ") })),
-      el("td", {}, el("div", { text: title(r.owner_name) || "Not on file" }),
+      el("td", {}, el("div", { text: title(r.owner_name) || (hidden ? (DEMO ? "Hidden in the demo" : "Open the lead to see") : "Not on file") }),
         r.out_of_state ? el("div", { class: "sub", text: "Lives out of state" }) : null),
       el("td", {}, chips),
       el("td", {}, saleCell(r.next_sale)),
@@ -4016,6 +4075,9 @@ async function openDetail(id) {
     : "You've opened 300 new leads today, the daily limit. Owner details come back at midnight; leads already opened and pipeline leads stay visible." }));
   else if (acc.tier === "free" && acc.free_left != null) box.append(el("p", { class: "sub", style: "margin:6px 0", text:
     "Free plan: " + acc.free_left + " lead unlock" + (acc.free_left === 1 ? "" : "s") + " left this month (opening this lead again is free)." }));
+  if (acc.locked && acc.reason === "monthly") box.append(el("p", { class: "sub", style: "margin:0 0 8px" }, "You get 10 more on the 1st. Leads you already opened stay open. ",
+    el("button", { class: "ghost small", type: "button", text: "See plans", onclick: () => { closeDetail(); setView("acct"); } })));
+  if (acc.locked && acc.reason === "demo") box.append(el("p", { style: "margin:0 0 8px" }, el("button", { class: "primary small", type: "button", text: "Create a free account", onclick: leaveDemo })));
   const facts = el("div", { class: "facts" });
   const fact = (k, v) => { if (v != null && v !== "") facts.append(el("div", {}, el("b", { text: k }), String(v))); };
   fact("Owner", title(p.owner_name)); fact("Mailing address", title(p.owner_mail_addr));
@@ -5028,6 +5090,59 @@ function natRoomText(room) {
   return null;
 }
 $("natBtn").onclick = openNational;
+// from the demo to the create-account screen
+function leaveDemo() {
+  try { sessionStorage.removeItem("bapPractice"); sessionStorage.removeItem("bapDemo"); } catch (e) { /* ignore */ }
+  sb.auth.signOut().finally(() => location.replace(location.pathname));
+}
+/* ---------- open on one county's leads (see "county links" near the sign-in code) ---------- */
+let countyShown = false;
+const natButton = (text, cls) => el("button", { type: "button", class: (cls || "ghost") + " small", text, onclick: () => openNational() });
+function countyNote(...kids) {
+  const old = $("countyNote"); if (old) old.remove();
+  if (!kids.length) return null;
+  const note = el("div", { id: "countyNote", class: "panel", role: "status", style: "margin:0 0 10px;padding:10px 12px" },
+    el("button", { type: "button", class: "ghost small", style: "float:right;margin:0 0 4px 8px", "aria-label": "Close this note", text: "\u2715", onclick: () => note.remove() }), ...kids);
+  return note;
+}
+async function openCounty(c) {
+  countyShown = true;
+  const rows = await loadCountyRows(), row = findCounty(rows, c.st, c.name), label = (row ? row[1] : c.name) + ", " + c.st;
+  const values = [...$("fCounties").querySelectorAll("input")].map((i) => i.value);
+  const mine = row ? countyValues(rows, row, values) : values.filter((v) => { const [st, n] = v.split("|"); return st === c.st && countyKey(n) === countyKey(c.name); });
+  try { localStorage.removeItem("bapCounty"); localStorage.setItem("bapCountyDone", "1"); } catch (e) { /* private mode */ }
+  emptyNoteClosed = true; $("mapEmpty").classList.add("hidden");   // the note below says it for this county
+  if (mine.length) applyFilters({ ...filters(), kinds: [], flags: [], counties: mine });
+  const go = () => {
+    if (!row || !leadMap) return;
+    $("marketSel").value = ""; const dy = Math.min(row[4] * 0.6 / 111, 0.6), dx = dy / Math.cos(row[2] * Math.PI / 180) * 0.8;
+    leadMap.fitBounds([[row[3] - dx, row[2] - dy], [row[3] + dx, row[2] + dy]], { padding: 10, duration: 0 });
+  };
+  if (mapReady) go(); else (function wait(n) { if (mapReady) go(); else if (n < 60) setTimeout(() => wait(n + 1), 500); })(0);
+  if (mine.length) {
+    if (mapCardOpen) mapCardOpen.remove();
+    listOpen = true; $("listPanel").classList.remove("hidden"); state.page = 0;
+    await search();
+    if (state.total > 0 || !$("empty").textContent.startsWith("No leads")) {
+      const few = state.total > 0 && state.total < 10;
+      const note = countyNote(el("b", { text: "Leads in " + label }),
+        el("p", { class: "sub", style: "margin:4px 0 0", text: (few ? "BAP has " + state.total + " here today. " : "Best score first. ") + "Tap one to open it and see the owner and exact address. The free plan opens 10 a month." }),
+        few ? el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap;margin-top:8px" },
+          el("button", { type: "button", class: "small primary", text: "Show nearby counties", onclick: () => { applyFilters({ ...filters(), counties: [] }); closeList(); refresh(); if (leadMap) leadMap.zoomOut({ duration: 400 }); } }),
+          natButton("Count more in this county")) : null);
+      document.querySelector("#listPanel .toolbar").after(note);
+      return;
+    }
+    closeList(); applyFilters({ ...filters(), counties: [] }); refresh();
+  }
+  // no county lists here yet: two real ways on, both free
+  const note = countyNote(el("b", { text: "BAP has no county lists for " + label + " yet" }),
+    el("p", { class: "sub", style: "margin:4px 0 8px", text: "Leads in the counties around it are on this map. You can also count pre-foreclosure, probate, tax lien and vacant homes in this county for free; adding one to your pipeline is what costs credits." }),
+    el("div", { class: "row2", style: "gap:8px;flex-wrap:wrap" }, natButton("Count leads in this county", "primary"),
+      el("button", { type: "button", class: "ghost small", text: "Show nearby leads", onclick: () => { if (leadMap) leadMap.zoomOut({ duration: 400 }); note.remove(); } })));
+  note.style.cssText = "position:absolute;left:10px;right:10px;bottom:10px;z-index:6;margin:0;max-width:520px;padding:10px 12px;box-shadow:0 4px 18px rgba(0,0,0,.18)";
+  $("mapWrap").append(note);
+}
 /* ---------- niche presets: app.buybap.com/?niche=sober-living (from buybap.com/for/... pages, creators and social posts) ---------- */
 const NICHES = {
   "sober-living": { label: "Sober living homes", beds: 4, ptypes: ["sfr", "unknown"], tip: "4+ bedroom single-family homes. Before you buy, check the city's zoning and your state's recovery-residence certification rules. People in recovery are protected by fair housing law, so talk to a local attorney about the setup." },
@@ -9630,6 +9745,7 @@ $("csv").onclick = async () => {
   const f = filters(), all = [];
   $("csv").disabled = true; $("csv").textContent = "Preparing…";
   for (let off = 0; off < 5000; off += 1000) {
+    if (f.counties.length) await loadCountyRows();
     const { data, error } = await sb.rpc("lead_search", rpcArgs(f, 1000, off));
     if (error) { alert("Couldn't export: " + error.message); break; }
     all.push(...data); if (data.length < 1000) break;
