@@ -51,3 +51,15 @@ test("creating an account with a member's email is spotted; a new or unconfirmed
   const submit = grab('$("authForm").onsubmit', "\n};");
   assert.match(submit, /if \(signUp && alreadyMember\(res\)\) \{[^\n]*\n\s*res = await sb\.auth\.signInWithPassword/);
 });
+
+test("a leftover demo visit doesn't count as an account, and a county or Sign in link ends the demo", () => {
+  const gate = html.indexOf("if (session && session.user.is_anonymous && !DEMO && !PRACTICE) session = null;");
+  assert.ok(gate > 0 && gate < html.indexOf("session ? showApp(session.user) : showAuth();"));
+  const run = (hash, search, store) => { Function("sessionStorage", "location", "URLSearchParams", html.match(/try \{ if \(sessionStorage\.getItem\("bapDemo"\) === "1" && location\.hash !== "#demo".*\n/)[0])(
+    { getItem: (k) => store[k] ?? null, removeItem: (k) => { delete store[k]; } }, { hash, search }, URLSearchParams); return store; };
+  assert.deepEqual(run("", "?county=MI%7CWayne", { bapDemo: "1", bapPractice: "1" }), {});
+  assert.deepEqual(run("#signin", "", { bapDemo: "1", bapPractice: "1" }), {});
+  assert.deepEqual(run("", "", { bapDemo: "1", bapPractice: "1" }), { bapDemo: "1", bapPractice: "1" });
+  assert.deepEqual(run("#demo", "?county=MI%7CWayne", { bapDemo: "1" }), { bapDemo: "1" });
+  assert.deepEqual(run("", "?county=MI%7CWayne", { bapPractice: "1" }), { bapPractice: "1" });
+});

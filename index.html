@@ -800,6 +800,8 @@ const SUPABASE_KEY = "sb_publishable_qyI3EzhYghqCmRnhu41ucg_lhzhufqt";   // publ
 let authLinkErr = (() => { try { const h = new URLSearchParams(location.hash.slice(1)), q = new URLSearchParams(location.search); const c = h.get("error_code") || q.get("error_code"), d = h.get("error_description") || q.get("error_description"); return c || d ? { code: c || "", desc: d || "" } : null; } catch (e) { return null; } })();
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 /* ---------- PRACTICE MODE (sandbox): try every task; reads are real, nothing is saved, sent or charged ---------- */
+// Someone who tried the demo and then tapped a county or Sign in on the website is done with the demo: show them that screen instead.
+try { if (sessionStorage.getItem("bapDemo") === "1" && location.hash !== "#demo" && (location.hash === "#signin" || new URLSearchParams(location.search).get("county"))) { sessionStorage.removeItem("bapDemo"); sessionStorage.removeItem("bapPractice"); } } catch (e) { /* private mode */ }
 const PRACTICE = (() => { try { return location.hash === "#practice" || location.hash === "#demo" || sessionStorage.getItem("bapPractice") === "1"; } catch (e) { return location.hash === "#practice" || location.hash === "#demo"; } })();
 // Every call NOT in this list is faked in practice mode and answers { ok: true }, so a read left out shows nothing: in Dec 2026 the
 // map's filter counts showed 0 with every box locked (lead_facets_view) and Account > Your counties vanished (my_county_preview).
@@ -1620,6 +1622,7 @@ sb.auth.onAuthStateChange((_evt, session) => {
   const deal = (location.hash.match(/^#deal\/([a-z0-9]+)/) || [])[1];
   if (deal) { renderPublicDeal(deal); return; }            // public deal pages need no sign-in
   if (location.hash === "#join") { renderJoin(); return; }  // contractors / lenders list themselves, no sign-in
+  if (session && session.user.is_anonymous && !DEMO && !PRACTICE) session = null;   // a leftover demo visit isn't an account: they get the create-account screen
   if (DEMO && !session) { startDemo(); return; }           // demo link: temporary private session, then this runs again
   if (session && _evt === "PASSWORD_RECOVERY") { acctRecovery = true; pendingView = "acct"; }
   if (session && /^#billing/.test(location.hash)) pendingView = "acct";
