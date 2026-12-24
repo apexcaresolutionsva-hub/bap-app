@@ -1494,6 +1494,7 @@ async function showApp(user) {
   // counts load once the map is ready (for the area on screen); the whole-country count took 6+ seconds on every sign-in
   await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
+    whyWatch(user);
     const pv = pendingView; pendingView = null;
     myGoal = PRACTICE || user.is_anonymous ? undefined : await loadGoal();
     arrangeTabs(myGoal);
@@ -1606,7 +1607,7 @@ $("authResend").onclick = async () => {
   }
   $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
-$("signout").onclick = () => { stopAiRun("Stopped when you signed out."); shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); if (ibLive) { try { sb.removeChannel(ibLive); } catch (e) {} ibLive = null; } sb.auth.signOut(); };
+$("signout").onclick = () => { stopAiRun("Stopped when you signed out."); shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); if (ibLive) { try { sb.removeChannel(ibLive); } catch (e) {} ibLive = null; } whyUser = null; clearTimeout(whyTimer); if ($("whyCard")) $("whyCard").remove(); sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Forgot your password."; return; }
@@ -4147,7 +4148,7 @@ async function openDetail(id) {
   }
   $("closeDrawer").focus();
 }
-function closeDetail() { try { localStorage.removeItem("bapLastLead"); } catch (e) { /* ignore */ } document.body.classList.remove("sheet-open"); $("drawer").classList.remove("open"); $("drawer").setAttribute("aria-hidden", "true"); $("scrim").classList.add("hidden"); $("filters").classList.remove("open"); }
+function closeDetail() { if (whyUser && $("drawer").classList.contains("open") && window.__prop) { clearTimeout(whyTimer); whyTimer = setTimeout(askWhy, 900); } try { localStorage.removeItem("bapLastLead"); } catch (e) { /* ignore */ } document.body.classList.remove("sheet-open"); $("drawer").classList.remove("open"); $("drawer").setAttribute("aria-hidden", "true"); $("scrim").classList.add("hidden"); $("filters").classList.remove("open"); }
 $("closeDrawer").onclick = closeDetail; $("scrim").onclick = closeDetail;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
 $("openFilters").onclick = () => { $("filters").classList.add("open"); $("scrim").classList.remove("hidden"); };
@@ -5094,6 +5095,42 @@ $("natBtn").onclick = openNational;
 function leaveDemo() {
   try { sessionStorage.removeItem("bapPractice"); sessionStorage.removeItem("bapDemo"); } catch (e) { /* ignore */ }
   sb.auth.signOut().finally(() => location.replace(location.pathname));
+}
+/* ---------- one question for a new member: what made you look for this? ----------
+   Optional, and never in the way: it comes up after they close their first lead, or a minute in, and only when nothing else is
+   open. Save or Skip and it's gone for good. The answer is kept on their account (bap_why), read next to the sign-up source. */
+const WHY_FROM = Date.parse("2026-12-24T03:30:00Z");   // people who joined before the question existed aren't asked
+let whyUser = null, whyTimer = null;
+function whyDone() { try { localStorage.setItem("bapWhyDone", "1"); } catch (e) { /* private mode */ } whyUser = null; clearTimeout(whyTimer); const c = $("whyCard"); if (c) c.remove(); }
+function whyWatch(user) {
+  clearTimeout(whyTimer); whyUser = null;
+  if (PRACTICE || DEMO || !user || user.is_anonymous) return;
+  const made = user.created_at ? new Date(user.created_at).getTime() : 0;
+  if (made < WHY_FROM || Date.now() - made > 14 * 864e5 || (user.user_metadata || {}).bap_why) return;
+  try { if (localStorage.getItem("bapWhyDone") === "1") return; } catch (e) { return; }
+  whyUser = user; whyTimer = setTimeout(askWhy, 60000);
+}
+function askWhy() {
+  clearTimeout(whyTimer);
+  if (!whyUser || $("whyCard")) return;
+  const busy = !$("auth").classList.contains("hidden") || !$("goalAsk").classList.contains("hidden") || $("drawer").classList.contains("open") || $("filters").classList.contains("open")
+    || document.querySelector('.demo-tour, #getApp, [aria-modal="true"]:not(#goalAsk)') || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "");
+  if (busy) { whyTimer = setTimeout(askWhy, 15000); return; }
+  const input = el("input", { type: "text", id: "whyText", maxlength: "300", autocomplete: "off", placeholder: "In your own words" });
+  const msg = el("p", { class: "sub", role: "status", style: "margin:6px 0 0" });
+  const save = el("button", { type: "submit", class: "primary small", text: "Save" });
+  const form = el("form", {}, el("label", { for: "whyText", style: "display:block;font-weight:700;margin-bottom:6px", text: "What made you look for this?" }), input,
+    el("div", { class: "row2", style: "gap:8px;margin-top:8px" }, save, el("button", { type: "button", class: "ghost small", text: "Skip", onclick: whyDone })), msg);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const t = input.value.trim(); if (!t) { whyDone(); return; }
+    save.disabled = true; msg.textContent = "Saving\u2026";
+    const { error } = await sb.auth.updateUser({ data: { bap_why: t.slice(0, 300), bap_why_at: new Date().toISOString() } });
+    if (error) { save.disabled = false; msg.className = "msg err"; msg.textContent = "Couldn't save that. Try again, or skip it."; return; }
+    msg.textContent = "Thank you."; setTimeout(whyDone, 1200);
+  };
+  document.body.append(el("div", { id: "whyCard", class: "panel", role: "region", "aria-label": "One question",
+    style: "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 78px);z-index:40;width:min(420px,94vw);margin:0;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.25)" }, form));
 }
 /* ---------- open on one county's leads (see "county links" near the sign-in code) ---------- */
 let countyShown = false;
