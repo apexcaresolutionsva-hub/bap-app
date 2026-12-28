@@ -4944,6 +4944,14 @@ function natScope(types, ptypes) {
   const lt = types.length === 1 ? "1 lead type" : types.length + " lead types", pt = !ptypes.length ? "any property type" : ptypes.length === 1 ? "1 property type" : ptypes.length + " property types";
   return "One search covers " + lt + " and " + pt + ". A home that matches more than one is counted and added once.";
 }
+// the square feet boxes -> numbers for the search ("1,500" is fine; blank or 0 = no limit), or what to fix in plain words
+function natSqft(minText, maxText) {
+  const read = (t) => { const v = String(t == null ? "" : t).replace(/[,\s]/g, "").replace(/(sqft|sq\.?ft\.?)$/i, ""); return v === "" ? 0 : /^\d+$/.test(v) ? Number(v) : NaN; };
+  const min = read(minText), max = read(maxText);
+  if (![min, max].every((n) => n >= 0 && n <= 100000)) return { bad: "Square feet must be a whole number up to 100,000, like 1500." };
+  if (min && max && min > max) return { bad: "The smallest size is bigger than the largest. Swap the two square feet numbers." };
+  return { min, max };
+}
 function openNational() {
   const wrap = el("div", { style: "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px", role: "dialog", "aria-modal": "true", "aria-label": "Nationwide leads" });
   const card = el("div", { class: "panel", style: "max-width:460px;width:100%;margin:0;max-height:90vh;overflow:auto" });
@@ -4962,7 +4970,8 @@ function openNational() {
       : "Searching " + where.label + ".";
     whereMsg.style.color = !where || where.bad || where.big ? "var(--sale)" : "";
   };
-  const reset = () => { show.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
+  // `last` is set once a count has run: a changed search can't add its next page to the old list
+  const reset = () => { if (last) moreBtn.classList.add("hidden"); show.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
   const fp = (filters().ptypes || []).filter((x) => NAT_PTYPES.some(([v]) => v === x));
   const types = natChecks("Lead types (tick one or more)", NAT_TYPES, ["pre_foreclosure"], "", () => reset());
   const ptypes = natChecks("Property types", NAT_PTYPES, fp, "Any property type", () => reset());
@@ -4970,6 +4979,17 @@ function openNational() {
   const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
     ...[2, 3, 4, 5, 6].map((n) => el("option", { value: String(n), text: n + "+ bedrooms" })));
   beds.value = String(filters().beds || 0);
+  const baths = el("select", {}, el("option", { value: "0", text: "Any number of bathrooms" }),
+    ...[1, 1.5, 2, 2.5, 3, 4, 5].map((n) => el("option", { value: String(n), text: n + "+ bathrooms" })));
+  const sqft = (label, hint) => el("input", { type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "12", placeholder: hint, "aria-label": label, style: "flex:1 1 0;min-width:0" });
+  const sqMin = sqft("Smallest square feet", "No minimum"), sqMax = sqft("Largest square feet", "No maximum");
+  const sizeMsg = el("p", { class: "sub", style: "margin:4px 0 0", role: "status" });
+  const showSize = (typing) => {   // while someone is still typing, half a number isn't called a mistake
+    const q = natSqft(sqMin.value, sqMax.value);
+    if (typing === true && q.bad) { sizeMsg.textContent = ""; return; }
+    sizeMsg.textContent = q.bad || (+baths.value || q.min || q.max ? "Homes with no bathroom count or size on record may be left out." : "");
+    sizeMsg.style.color = q.bad ? "var(--sale)" : "";
+  };
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " at a time" })));
   max.value = "25";
   const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
@@ -4980,7 +5000,10 @@ function openNational() {
     el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. Count them, then tick the homes you want and add just those to your pipeline." }),
     el("label", {}, "Where", place), whereMsg,
     types.node, ptypes.node, scope,
-    el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "Homes to show", max),
+    el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "Bathrooms", baths),
+    el("fieldset", { class: "natGroup" }, el("legend", { text: "Square feet" }),
+      el("div", { style: "display:flex;gap:8px;align-items:center" }, sqMin, el("span", { class: "sub", text: "to" }), sqMax)), sizeMsg,
+    el("label", { style: "margin-top:8px" }, "Homes to show", max),
     el("div", { class: "row2", style: "gap:8px;margin-top:10px;flex-wrap:wrap" }, check, show), msg, out);
   wrap.append(card); document.body.append(wrap);
   let last = null;
@@ -4988,10 +5011,20 @@ function openNational() {
   place.oninput = () => { showWhere(); reset(); };
   place.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); check.onclick(); } };
   beds.onchange = () => reset();
-  const ask = () => ({ types: types.values(), ptypes: ptypes.values(), area: where.area, beds_min: +beds.value || 0 });
+  baths.onchange = () => { showSize(); reset(); };
+  sqMin.oninput = sqMax.oninput = () => { showSize(true); reset(); };
+  sqMin.onchange = sqMax.onchange = () => showSize();
+  sqMin.onkeydown = sqMax.onkeydown = place.onkeydown;
+  const ask = () => {
+    const q = natSqft(sqMin.value, sqMax.value);
+    return { types: types.values(), ptypes: ptypes.values(), area: where.area, beds_min: +beds.value || 0,
+      ...(+baths.value ? { baths_min: +baths.value } : {}), ...(q.min ? { sqft_min: q.min } : {}), ...(q.max ? { sqft_max: q.max } : {}) };
+  };
   const ready = () => {
     if (!where || where.bad || where.big) { showWhere(); msg.textContent = whereMsg.textContent; return false; }
     if (!types.values().length) { msg.textContent = "Tick at least one lead type."; return false; }
+    const q = natSqft(sqMin.value, sqMax.value);
+    if (q.bad) { msg.textContent = q.bad; return false; }
     return true;
   };
   check.onclick = async () => {
@@ -5036,7 +5069,8 @@ function openNational() {
   const addRow = (h) => {
     if (rows.has(h.id)) return;
     const where2 = [h.address_line, [h.city, h.state].filter(Boolean).join(", ")].filter(Boolean).join(", ") || "Property";
-    const facts = [h.ptype && PTYPE_LABELS[h.ptype] ? PTYPE_LABELS[h.ptype] : "", h.beds ? h.beds + " bd" : "", h.est_value ? "Value " + money(h.est_value) : "",
+    const facts = [h.ptype && PTYPE_LABELS[h.ptype] ? PTYPE_LABELS[h.ptype] : "", h.beds ? h.beds + " bd" : "", h.baths ? h.baths + " ba" : "",
+      h.sqft ? Number(h.sqft).toLocaleString("en-US") + " sq ft" : "", h.est_value ? "Value " + money(h.est_value) : "",
       h.est_equity_pct != null ? Math.round(h.est_equity_pct) + "% equity" : "", h.out_of_state ? "out-of-state owner" : h.absentee ? "absentee owner" : ""].filter(Boolean).join(" · ");
     const box = el("input", { type: "checkbox", "aria-label": "Add " + where2 });
     const state = el("span", { class: "sub" });
