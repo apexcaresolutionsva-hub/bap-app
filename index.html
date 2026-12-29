@@ -1503,6 +1503,7 @@ async function showApp(user) {
   $("signout").classList.remove("hidden"); $("practiceBtn").classList.toggle("hidden", PRACTICE); $("practiceBtn").onclick = enterPractice; $("who").textContent = user.email; $("views").classList.remove("hidden");
   $("tourBtn").classList.toggle("hidden", !!DEMO); $("tourBtn").onclick = () => { tourOfferClose(); memberTour(0); };
   // counts load once the map is ready (for the area on screen); the whole-country count took 6+ seconds on every sign-in
+  aiRunLook();   // a list of AI calls may be going on BAP's server
   await loadCounties(); await buildStaticFilters(); await loadSaved(); initMap(); bizNudge(); ibStartPolling();
   if (!DEMO) {
     whyWatch(user);
@@ -1618,7 +1619,7 @@ $("authResend").onclick = async () => {
   }
   $("authMsg").className = "msg"; $("authMsg").textContent = "A new confirmation email is on its way to " + email + ". Check your inbox and spam folder, tap the link, then sign in here.";
 };
-$("signout").onclick = () => { stopAiRun("Stopped when you signed out."); shownFor = null; myGoal = undefined; $("goalAsk").classList.add("hidden"); if (ibLive) { try { sb.removeChannel(ibLive); } catch (e) {} ibLive = null; } whyUser = null; clearTimeout(whyTimer); if ($("whyCard")) $("whyCard").remove(); sb.auth.signOut(); };
+$("signout").onclick = () => { shownFor = null; aiRunForget(); myGoal = undefined; $("goalAsk").classList.add("hidden"); if (ibLive) { try { sb.removeChannel(ibLive); } catch (e) {} ibLive = null; } whyUser = null; clearTimeout(whyTimer); if ($("whyCard")) $("whyCard").remove(); sb.auth.signOut(); };
 $("authForgot").onclick = async () => {
   const email = $("email").value.trim();
   if (!email) { $("authMsg").className = "msg err"; $("authMsg").textContent = "Type your email above first, then tap Forgot your password."; return; }
@@ -5366,13 +5367,14 @@ function updateBulk(keepWork) {
 // and opens the same check as "Call selected with AI". Nothing is called until Start is pressed there.
 $("pAiBtn").onclick = () => {
   const host = $("pAiCalls");
-  if (aiRun && aiRun.phase !== "done") { if (host.classList.contains("hidden")) openAiList(host, []); else host.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  if (aiRunOpen()) { openAiList(host, []); host.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
   if (!pShown.length) { flashMsg("No leads to call here. Add a property or pick another stage first."); return; }
   if (!pSel.size) { for (const r of pShown) { pSel.add(r.lead_id); const b = pBoxes.get(r.lead_id); if (b) b.checked = true; } updateBulk(); }
   $("pBulk").querySelector("[data-ai-list]").click();
 };
 async function loadPipeline() {
   stageButtons();
+  if (!aiPoll) aiRunLook();   // a list of AI calls may have been started on another device
   $("pCount").textContent = "Loading…"; $("pAiBtn").disabled = true;   // until the leads shown are known
   pSel.clear(); pBoxes.clear(); pShown = []; updateBulk();
   const inActive = pStage === "active" || pStage === "overdue" || pStage === "auction" || ACTIVE.includes(pStage);
@@ -6539,13 +6541,14 @@ async function leadConsentBox(leadId, refresh) {
 
 /* ---------- Call selected with AI (Dec 23 2026: "I want to call all the leads with AI. I don't want to have to go one by one") ----------
    One press works the picked leads. ai_call_list_plan (read only) says who can be called and why the rest are left out; it is asked
-   again for each lead right before its call, and every call still goes through the ai-call function and its gate. This tab runs the
-   line, so closing BAP starts no more calls, and pressing again skips owners already called. The plan's minutes are the limit. */
+   again for each lead right before its call, and every call still goes through the ai-call function and its gate.
+   Dec 29 2026: BAP's server runs the line (ai_call_run_start, bap-app only shows it), so the calls keep going with BAP closed and Stop
+   works from any signed-in device. Pressing again skips owners already called. The plan's minutes are the limit. */
 const AI_LIST_OUT = { no_tick: "no AI voice calls tick saved", called: "already called by the AI", duplicate: "same owner or phone as another lead you picked",
   no_phone: "no phone number", dnc: "on a Do Not Call list", dnc_unchecked: "not checked against Do Not Call lists yet",
   hours: "outside calling hours right now (9am to 8pm their time, Monday to Saturday)", wrong_number: "wrong number", opted_out: "asked not to be contacted",
   litigator: "flagged for suing over calls and texts", deceased: "owner deceased", not_owner: "may not be the owner", wholesaler: "a wholesaler's deal, so there's no owner to call", other: "can't be called" };
-const AI_FUNDS_RE = /credit|balance|fund|payment|billing/i, AI_LIST_MIN = 2;   // minutes a call is guessed at, for the estimate only
+const AI_LIST_MIN = 2;   // minutes a call is guessed at, for the estimate only
 let aiRun = null;
 const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 // who can be called, asked in groups so a long list never times out
@@ -6567,109 +6570,101 @@ function aiListCost(p, n) {
   const inc = Number(p.included_left || 0), over = Math.max(0, mins - inc), price = Number(p.price_per_minute || 0), left = Number(p.minutes_left || 0);
   return guess + (over <= 0 ? ", all covered by your plan" : inc > 0 ? ": " + inc + " from your plan, then about $" + (over * price).toFixed(2) + " from your credits" : ", about $" + (over * price).toFixed(2) + " from your credits") +
     ". Long talks cost more, at $" + price.toFixed(2) + " a minute after your plan's minutes. You have " + left + " minutes in all, and the calls stop when they run out." +
-    (left < mins ? " That may not reach everyone." : "") + " A lead with no recent deal analysis gets one first, at its usual price.";
+    (left < mins ? " That may not reach everyone." : "") + " A lead with no recent deal analysis is called without naming a price.";
 }
 const AI_LIVE_STATES = ["queued", "dialing", "in_progress"];
-const aiOnLine = (run) => run.items.filter((x) => x.call_id && AI_LIVE_STATES.includes(x.state)).length;
-function stopAiRun(why) { const run = aiRun; if (!run || run.phase !== "calling" || run.stop) return; run.stop = true; run.why = why || "Stopped."; if (run.wake) run.wake(); if (run.update) run.update(run); }
-// the line itself: up to 3 at a time, one number per owner, each lead checked again right before its call
-async function aiListRun(queue, o) {
-  const run = { total: Math.min(o.target || queue.length, queue.length), items: [], started: 0, phase: "calling", stop: false, why: "", note: "", needsCredits: false, update: o.update || null };
-  aiRun = run;
-  const show = () => { if (run.update) run.update(run); };
-  const sleep = o.sleep || ((ms) => new Promise((r) => { const t = setTimeout(r, ms); run.wake = () => { clearTimeout(t); r(); }; }));
-  const end = (why) => { run.stop = true; run.why = run.why || why; };
-  const refresh = async () => {
-    const live = run.items.filter((x) => x.call_id && AI_LIVE_STATES.includes(x.state));
-    if (!live.length) return;
-    try {
-      const { data } = await sb.from("ai_calls").select("id, status, outcome, minutes_billed").in("id", live.map((x) => x.call_id));
-      for (const c of data || []) { const it = live.find((x) => x.call_id === c.id); if (it) { it.state = c.status; it.outcome = c.outcome; it.minutes = c.minutes_billed; } }
-    } catch (e) { /* next look */ }
-    const done = run.items.filter((x) => x.call_id && !AI_LIVE_STATES.includes(x.state));
-    if (done.length >= 3 && done.slice(-3).every((x) => x.outcome === "failed")) end("The last three calls didn't go through, so BAP stopped there.");
-    show();
-  };
-  let refused = 0;
-  for (const q of queue) {
-    if (run.stop || run.started >= run.total) break;
-    const it = { lead_id: q.lead_id, label: q.label || "this lead", state: "checking", outcome: null, why: "" };
-    run.items.push(it); run.note = ""; show();
-    for (let tries = 0, blips = 0; ; tries++) {
-      while (!run.stop && aiOnLine(run) >= 3) { it.state = "waiting"; run.note = "Three calls are going. The next one starts when one ends."; show(); await sleep(10000); await refresh(); }
-      if (run.stop) break;
-      it.state = "checking"; run.note = ""; show();
-      const pr = await sb.rpc("ai_call_list_plan", { p_leads: [q.lead_id] }), p = pr.data;
-      if (run.stop) break;
-      if (pr.error || !p || p.ok !== true) {
-        if (pr.error && ++blips < 3) { await sleep(5000); continue; }
-        end("BAP couldn't check the next lead, so it stopped there: " + ((p && p.reason) || (pr.error && pr.error.message) || "try again in a minute.")); break;
-      }
-      const L = (p.leads || [])[0];
-      if (!L || L.code !== "ready" || !L.point_id) { it.state = "skipped"; it.why = (L && (L.reason || AI_LIST_OUT[L.code])) || AI_LIST_OUT.other; break; }
-      if (p.out_of_minutes) { run.needsCredits = p.billing === "plan"; end(p.billing === "allowance" ? "Your monthly allowance for AI calls is used up." : "Your minutes and credits ran out."); break; }
-      it.state = "starting"; show();
-      let r; try { r = await sb.functions.invoke("ai-call", { body: { point_id: L.point_id, language: o.lang || "en" } }); } catch (e) { r = { error: e }; }
-      let d = r.data;
-      if (!d && r.error) { try { d = await r.error.context.json(); } catch (e) { /* no answer from the server */ } }
-      if (!d) { it.state = "unsure"; it.why = "no answer from the server, so this call may or may not have gone out"; run.started++; if (++refused >= 2) end("BAP lost touch with the calling service, so it stopped there."); break; }
-      if (d.ok && d.practice) { it.state = "skipped"; it.why = "practice only"; run.practice = true; end("Practice mode: nobody was called. " + (d.reason || "")); break; }
-      if (d.ok) { it.call_id = d.call_id; it.state = "dialing"; run.started++; refused = 0; break; }
-      if (/already running/i.test(d.reason || "") && tries < 200) { it.state = "waiting"; run.note = d.reason; show(); await sleep(15000); await refresh(); continue; }
-      if (d.out_of_minutes || d.needs_credits) { run.needsCredits = !!d.needs_credits; end(d.reason || "Your minutes and credits ran out."); break; }
-      if (/couldn't be placed/i.test(d.reason || "")) {   // the calling service said no: find out if it's out of money before trying anyone else
-        let err = "";
-        try { const { data: a } = await sb.from("ai_calls").select("error").eq("contact_point_id", L.point_id).order("created_at", { ascending: false }).limit(1); err = (a && a[0] && a[0].error) || ""; } catch (e) { /* unknown */ }
-        it.state = "skipped"; it.why = "the calling service didn't take it"; it.refused = true;
-        if (AI_FUNDS_RE.test(err)) end(p.billing === "none" ? "Vapi is out of money, so the calls stopped. Add to your Vapi balance, then press the button again." : "BAP's calling service can't place calls right now, so the calls stopped. Nobody was charged for this one. Try again later.");
-        else if (++refused >= 2) end("The calling service refused two calls in a row, so BAP stopped there.");
-        break;
-      }
-      it.state = "skipped"; it.why = d.reason || AI_LIST_OUT.other; break;
-    }
-    if (run.stop && ["checking", "waiting", "starting"].includes(it.state)) run.items.pop();   // never called, so it isn't in the results
-    show();
-    await refresh();
-  }
-  run.phase = "finishing"; run.note = ""; if (!run.stop) run.why = "";
-  show();
-  if (o.onStarted) o.onStarted(run);
-  for (let i = 0; aiOnLine(run) && i < 240; i++) { await sleep(10000); await refresh(); }
-  run.phase = "done"; show();
-  return run;
+// aiRun is the server's latest answer about the team's newest list. This page only shows it: closing BAP changes nothing about the calls.
+let aiPoll = null, aiStopErr = "", aiStopping = false;
+const aiRunOpen = () => !!(aiRun && aiRun.phase !== "done");
+const aiRunSeen = (id) => { try { if (id) localStorage.setItem("bapAiRunSeen", id); return localStorage.getItem("bapAiRunSeen"); } catch (e) { return null; } };
+function aiRunSet(run) { aiRun = run; if (!run || run.phase !== "calling") aiStopErr = ""; aiRunBar(run); if (run) aiRunPanel($("pAiCalls")); }
+async function aiRunLook() {
+  clearTimeout(aiPoll); aiPoll = null;
+  if (PRACTICE || DEMO || !shownFor) return;
+  const who = shownFor; let r;
+  try { r = await sb.rpc("ai_call_run_status", { p_run: null }); } catch (e) { r = { error: e }; }
+  if (shownFor !== who) return;   // signed out meanwhile
+  const d = r.data, run = d && d.ok ? d.run : null;
+  if (run && (run.phase !== "done" || (aiRun && aiRun.id === run.id) || (Date.now() - Date.parse(run.ended_at) < 24 * 3600e3 && aiRunSeen() !== run.id))) aiRunSet(run);   // a list that ended while BAP was closed shows its results once
+  clearTimeout(aiPoll); if (aiRunOpen()) aiPoll = setTimeout(aiRunLook, document.hidden ? 30000 : 5000);
 }
+document.addEventListener("visibilitychange", () => { if (!document.hidden) aiRunLook(); });
+// signing out only clears the screen; the calls belong to the list, and Stop is there again after signing in
+function aiRunForget() { clearTimeout(aiPoll); aiPoll = null; aiRunSet(null); const h = $("pAiCalls"); h.textContent = ""; h.classList.add("hidden"); }
+async function aiRunStart(ready, o) {
+  let r; try { r = await sb.rpc("ai_call_run_start", { p_leads: ready.map((x) => x.lead_id), p_language: o.lang || "en", p_target: o.target || null }); } catch (e) { r = { error: e }; }
+  const d = r.data;
+  if (d && d.ok && d.run) { aiRunSet(d.run); clearTimeout(aiPoll); aiPoll = setTimeout(aiRunLook, 3000); return { ok: true, already: !!d.already, run: d.run }; }
+  if (d) return { ok: false, reason: d.reason || "try again in a minute.", needsCredits: !!d.needs_credits };
+  await aiRunLook();   // no answer: it may have started anyway, so look before saying anything
+  return aiRunOpen() ? { ok: true, already: false, run: aiRun } : { ok: false, reason: "BAP's server didn't answer. Check your connection and press Start again." };
+}
+async function stopAiRun() {
+  const run = aiRun; if (!run || run.phase !== "calling" || aiStopping) return;
+  aiStopping = true; aiStopErr = ""; aiRunSet(run);
+  let r; try { r = await sb.rpc("ai_call_run_stop", { p_run: run.id }); } catch (e) { r = { error: e }; }
+  aiStopping = false;
+  if (r.data && r.data.ok && r.data.run) aiRunSet(r.data.run);
+  else { aiStopErr = "Stop didn't reach BAP, so calls are still going out. Check your connection and press Stop again."; if (aiRun) aiRunSet(aiRun); }
+  aiRunLook();
+}
+const aiAllWaiting = (run) => run.phase === "calling" && !run.on && run.waiting_hours > 0 && run.waiting_hours >= run.left;
 function aiRunLine(run) {
-  const on = aiOnLine(run), n = run.started;
-  if (run.phase === "calling" && !run.stop) return "Called " + n + " of " + run.total + (on ? ". On the line now: " + on : "") + ".";
-  if (run.phase !== "done" && on) return (run.why ? run.why + " " : "") + "No more calls will start. " + plural(on, "call") + " still going.";
-  if (run.phase !== "done") return (run.why ? run.why + " " : "") + "No more calls will start.";
-  return (run.why ? run.why + " " : "Done. ") + (n ? plural(n, "owner") + " called." : "Nobody was called.") + (n ? " The summaries are on each lead." : "");
+  const on = run.on || 0, n = run.started, why = run.why ? run.why + " " : "";
+  if (run.phase === "calling") return "Called " + n + " of " + run.total + (on ? ". On the line now: " + on : "") + ".";
+  if (run.phase !== "done") return why + "No more calls will start." + (on ? " " + plural(on, "call") + " still going." : "");
+  return (why || "Done. ") + (n ? plural(n, "owner") + " called." : "Nobody was called.") + (n ? " The summaries are on each lead." : "");
 }
-const aiItemText = (x) => x.state === "skipped" ? "Not called: " + x.why : x.state === "unsure" ? "Not sure: " + x.why : x.state === "ended" || x.state === "failed" ? (AI_OUTCOMES[x.outcome] || "Ended") + (x.minutes ? " (" + x.minutes + " min)" : "")
-  : AI_LIVE_STATES.includes(x.state) ? "Calling" : x.state === "waiting" ? "Next up" : "Checking";
+const aiRunNote = (run) => run.phase !== "calling" ? "" : (run.waiting_hours ? plural(run.waiting_hours, "owner") + (run.waiting_hours === 1 ? " is" : " are") + " outside calling hours. The AI calls them when it's between 9am and 8pm their time, Monday to Saturday. " : "") +
+  "You can close BAP. The calls keep going, and Stop works here on any phone or computer.";
+const aiItemText = (x) => x.state === "skipped" ? "Not called: " + (x.why || AI_LIST_OUT[x.code] || AI_LIST_OUT.other) : x.state === "hours" ? "Waiting for calling hours" : x.late ? "No report back from this call"
+  : x.state === "ended" || x.state === "failed" ? (AI_OUTCOMES[x.outcome] || "Ended") + (x.minutes ? " (" + x.minutes + " min)" : "") : AI_LIVE_STATES.includes(x.state) ? "Calling" : "Starting";
 // Stop stays in reach on every tab while calls are going out
 function aiRunBar(run) {
   let bar = $("aiRunBar");
-  if (run.phase !== "calling" || run.stop) { if (bar) bar.remove(); return; }
+  if (!run || run.phase !== "calling") { if (bar) bar.remove(); return; }
   if (!bar) {
-    const stop = el("button", { class: "small primary", type: "button", text: "Stop" }); stop.onclick = () => stopAiRun("Stopped.");
+    const stop = el("button", { class: "small primary", type: "button", text: "Stop" }); stop.onclick = () => stopAiRun();
     bar = el("div", { id: "aiRunBar", role: "region", "aria-label": "AI calls going out" }, el("span", { "data-line": "1" }), stop);
     document.body.append(bar);
   }
-  bar.querySelector("[data-line]").textContent = "AI calls: " + run.started + " of " + run.total;
+  bar.querySelector("[data-line]").textContent = aiStopErr ? "Stop didn't work. Press it again." : "AI calls: " + run.started + " of " + run.total + (aiAllWaiting(run) ? ", waiting for calling hours" : "");
+  const b = bar.querySelector("button"); b.classList.toggle("hidden", !run.can_stop); b.disabled = aiStopping; b.textContent = aiStopping ? "Stopping…" : "Stop";
+}
+// the progress panel at the top of Pipeline, drawn from the server's answer; it is the same on every device and after reopening BAP
+function aiRunPanel(host) {
+  const run = aiRun;
+  if (host._run !== run.id || !host.querySelector("[data-ai-run]")) {
+    host._run = run.id; host.textContent = ""; host.classList.remove("hidden");
+    const close = el("button", { class: "link", type: "button", text: "Close", "data-ai-close": "1" });
+    close.onclick = () => { if (aiRunOpen()) return; if (aiRun) aiRunSeen(aiRun.id); aiRun = null; host.textContent = ""; host.classList.add("hidden"); };
+    const stop = el("button", { class: "primary", type: "button", text: "Stop", "data-ai-stop": "1" }); stop.onclick = () => stopAiRun();
+    host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call with AI" }), close),
+      el("div", { "data-ai-run": "1" }, el("p", { style: "margin:0 0 8px;font-size:16px", role: "status", "data-l": "line" }), el("div", { class: "tProg" }, el("i", { "data-l": "bar" })), el("p", { class: "sub", style: "margin:6px 0", "data-l": "note" }),
+        el("div", { class: "row2" }, stop), el("p", { class: "msg err", role: "alert", "data-l": "err" }), el("div", { "data-l": "extra" }), el("ul", { class: "hist", style: "margin-top:8px", "data-l": "list" })));
+  }
+  const q = (k) => host.querySelector("[data-l=" + k + "]"), set = (k, t) => { const n = q(k); if (n.textContent !== t) n.textContent = t; };
+  set("line", aiRunLine(run)); q("bar").style.width = Math.round(100 * (run.phase === "done" ? 1 : run.started / Math.max(1, run.total))) + "%";
+  set("note", aiRunNote(run)); set("err", aiStopErr);
+  const stop = host.querySelector("[data-ai-stop]"); stop.classList.toggle("hidden", run.phase !== "calling" || !run.can_stop); stop.disabled = aiStopping; stop.textContent = aiStopping ? "Stopping…" : "Stop";
+  host.querySelector("[data-ai-close]").classList.toggle("hidden", run.phase !== "done");
+  if (run.needs_credits && !q("extra").firstChild) { const m = el("p", { class: "sub", role: "status" }); q("extra").append(aiBuyRow(m), m); }
+  q("list").textContent = ""; for (const x of run.items || []) q("list").append(el("li", {}, el("b", { text: x.label }), " ", el("span", { class: "sub", text: aiItemText(x) })));
 }
 async function openAiList(host, rows, opts) {
   opts = opts || {};
-  if (aiRun && aiRun.phase !== "done") { if (host.classList.contains("hidden")) flashMsg("AI calls are already going out. Wait for them to finish or press Stop."); return; }   // otherwise the panel already shows them
-  aiRun = null;
+  if (aiRunOpen()) { host.classList.remove("hidden"); aiRunPanel(host); return; }   // a list is going: show it
+  if (aiRun) aiRunSeen(aiRun.id);
+  aiRun = null; host._run = null;
   host.textContent = ""; host.classList.remove("hidden");
   const body = el("div"), msg = el("p", { class: "sub", role: "status" });
   const close = el("button", { class: "link", type: "button", text: "Close" });
-  close.onclick = () => { if (aiRun && aiRun.phase !== "done") return; aiRun = null; host.classList.add("hidden"); };
+  close.onclick = () => host.classList.add("hidden");
   host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call with AI" }), close), body, msg);
   if (PRACTICE || DEMO) { msg.textContent = "This is practice, so nobody is called here."; return; }
   msg.textContent = "Checking " + plural(rows.length, "lead") + "…";
   const got = await aiListPlan(rows);
+  if (!body.isConnected) return;   // the panel now shows something else, like a list started on another phone
   if (got.error) { msg.className = "msg err"; msg.textContent = "Nobody was called. " + got.error; return; }
   const p = got.plan, ready = got.ready, left = got.left; msg.textContent = "";
   body.append(el("p", { style: "margin:0 0 6px;font-size:16px" }, el("b", { text: ready.length ? ready.length + " of " + plural(rows.length, "lead") + " can be called now." : "Nobody here can be called with AI right now." })));
@@ -6697,30 +6692,16 @@ async function openAiList(host, rows, opts) {
   const redo = () => { const n = count(); go.disabled = !n; go.textContent = n ? "Start " + plural(n, "call") : "Start"; cost.textContent = n ? aiListCost(p, n) : "Enter how many to call."; };
   many.oninput = redo; redo();
   body.append(el("div", { class: "row2", style: "gap:12px" }, el("label", {}, "How many to call, from the top", many), el("label", {}, "Language", lang)), cost,
-    el("p", { class: "sub", style: "margin:0 0 8px", text: "Each owner gets one call. The AI says it's an AI calling for your business and stops if they say stop. Keep BAP open until the calls have started. If you close it, no new calls start, and pressing the button again picks up where you left off." }),
+    el("p", { class: "sub", style: "margin:0 0 8px", text: "Each owner gets one call. The AI says it's an AI calling for your business and stops if they say stop. After you press Start you can close BAP. The calls keep going on BAP's server until the list is done or you press Stop, and an owner who is outside calling hours by then waits for the next calling day, up to 3 days." }),
     el("div", { class: "row2" }, go));
   go.onclick = async () => {
-    const n = count(); if (!n || go.disabled || (aiRun && aiRun.phase !== "done")) return;
-    go.disabled = true; body.textContent = "";
-    const bar = el("i"), line = el("p", { style: "margin:0 0 8px;font-size:16px", role: "status" }), note = el("p", { class: "sub", style: "margin:6px 0" });
-    const stop = el("button", { class: "primary", type: "button", text: "Stop", "data-ai-stop": "1" }), list = el("ul", { class: "hist", style: "margin-top:8px" }), extra = el("div");
-    stop.onclick = () => stopAiRun("Stopped.");
-    close.classList.add("hidden");
-    body.append(line, el("div", { class: "tProg" }, bar), note, el("div", { class: "row2" }, stop), extra, list);
-    const update = (run) => {
-      line.textContent = aiRunLine(run); bar.style.width = Math.round(100 * (run.phase === "done" ? 1 : run.started / Math.max(1, run.total))) + "%";
-      note.textContent = run.stop ? "" : run.note || "";
-      stop.classList.toggle("hidden", run.phase !== "calling" || run.stop); close.classList.toggle("hidden", run.phase !== "done");
-      if (run.needsCredits && !extra.firstChild) extra.append(aiBuyRow(msg));
-      list.textContent = ""; for (const x of [...run.items].reverse()) list.append(el("li", {}, el("b", { text: x.label }), " ", el("span", { class: "sub", text: aiItemText(x) })));
-      aiRunBar(run);
-    };
-    let lock = null; const awake = async () => { try { if (aiRun && aiRun.phase === "calling" && navigator.wakeLock && document.visibilityState === "visible") lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the screen may sleep */ } };
-    const leaving = (e) => { if (aiRun && aiRun.phase === "calling" && !aiRun.stop) { e.preventDefault(); e.returnValue = ""; } };
-    window.addEventListener("beforeunload", leaving); document.addEventListener("visibilitychange", awake);
-    const off = () => { window.removeEventListener("beforeunload", leaving); document.removeEventListener("visibilitychange", awake); try { if (lock) lock.release(); } catch (e) { /* already released */ } };
-    const running = aiListRun(ready, { target: n, lang: lang.value, update, onStarted: off }); awake();
-    try { await running; } catch (e) { off(); if (aiRun) { aiRun.phase = "done"; aiRun.stop = true; aiRun.why = "Something went wrong, so BAP stopped there."; update(aiRun); } }
+    const n = count(); if (!n || go.disabled) return;
+    if (aiRunOpen()) { aiRunPanel(host); return; }
+    go.disabled = true; go.textContent = "Starting…"; msg.className = "sub"; msg.textContent = "";
+    const r = await aiRunStart(ready, { target: n, lang: lang.value });
+    if (r.ok) { if (r.already) flashMsg("AI calls were already going out for your account, so this shows that list. Start this one when it ends."); return; }   // the panel now shows the run
+    redo(); msg.className = "msg err"; msg.textContent = "Nobody was called. " + r.reason;
+    if (r.needsCredits) body.append(aiBuyRow(msg));
   };
 }
 /* ---------- AI seller calls (needs migration 091): the member marks a number opted in, then an AI assistant can call it ----------
@@ -8361,16 +8342,17 @@ async function blitzRun(facts, plan, o) {
   if (has("ai_call")) {
     // Dec 23 2026: the same line as Pipeline's Call selected with AI, so an owner the AI already called isn't called again
     const p = has("ai_call");
-    if (aiRun && aiRun.phase !== "done") lines.push(p.label + ": not started, because a list of AI calls is already going.");
+    if (aiRunOpen()) lines.push(p.label + ": not started, because a list of AI calls is already going.");
     else {
       say("Checking who the AI can call…");
       const go = facts.filter((f) => !f.ws && p.go.some((g) => g.lead_id === f.lead_id)), got = await aiListPlan(go.map((f) => ({ lead_id: f.lead_id, label: f.label })));
       if (got.error) lines.push(p.label + ": no calls started (" + got.error + ")");
       else {
-        const run = await new Promise((res, rej) => aiListRun(got.ready, { lang: o.lang, sleep: o.sleep, onStarted: res, update: (x) => { if (x.phase === "calling") say(aiRunLine(x) + " Keep this page open."); aiRunBar(x); } }).catch(rej));
-        const not = new Map(); for (const x of [...got.left.map((y) => y.reason || AI_LIST_OUT[y.code] || AI_LIST_OUT.other), ...run.items.filter((y) => y.state === "skipped").map((y) => y.why)]) not.set(x, (not.get(x) || 0) + 1);
-        lines.push(p.label + ": " + (run.started ? plural(run.started, "call") + " started; summaries show on each lead when the call ends." : "no calls started.") +
-          (run.why ? " " + run.why : "") + (not.size ? " Not called: " + [...not].map(([w, n]) => n + " " + w).join(", ") + "." : ""));
+        const r = got.ready.length ? await aiRunStart(got.ready, { lang: o.lang }) : { ok: false, reason: "" };
+        const not = new Map(); for (const x of got.left.map((y) => y.reason || AI_LIST_OUT[y.code] || AI_LIST_OUT.other)) not.set(x, (not.get(x) || 0) + 1);
+        lines.push(p.label + ": " + (!r.ok ? "no calls started." + (r.reason ? " " + r.reason : "") : r.already ? "not started, because a list of AI calls is already going."
+          : plural(r.run.total, "call") + " going out now, a few at a time. You can close BAP and they keep going. Progress and Stop are at the top of Pipeline.") +
+          (not.size ? " Not called: " + [...not].map(([w, n]) => n + " " + w).join(", ") + "." : ""));
       }
     }
   }

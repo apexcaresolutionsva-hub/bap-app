@@ -81,18 +81,23 @@ test("prices read as what this account really pays: BAP's vendor cost for the ow
   assert.doesNotMatch(w.blitzTotalWords("owner", 0, 1, []), /\$0\.00 each/);
 });
 
-test("Run's AI calls use the same line as Call selected with AI: owners already called are left out, one per owner, stops when minutes run out", async () => {
-  const calls = [], line = slice("const AI_OUTCOMES = {", "};") + "\n" + html.slice(html.indexOf("const AI_LIST_OUT = {"), html.indexOf("// Stop stays in reach on every tab"));
-  const plan = (id) => id === "L1" ? { lead_id: id, code: "called" } : { lead_id: id, code: "ready", point_id: "pt" + id };
-  const sb = { rpc: async (n, a) => n === "ai_call_list_plan" ? { data: { ok: true, billing: "plan", leads: a.p_leads.map(plan) } } : { data: {} },
-    from: () => ({ select: () => ({ in: async (k, ids) => ({ data: ids.map((id) => ({ id, status: "ended", outcome: "no_answer" })) }) }) }),
-    functions: { invoke: async (name, o) => { calls.push([name, o.body.point_id]); return { data: calls.length === 3 ? { ok: false, needs_credits: true, out_of_minutes: true, reason: "Add credits first." } : { ok: true, call_id: "c" + calls.length } }; } } };
-  const m = new Function("sb", "blitzFacts", "aiRunBar", line + src + "\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r, () => {});
-  const facts = [1, 2, 3, 4, 5].map((i) => F({ id: i, phones: 1, aiPoints: ["pt" + i] }));
-  const res = await m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai_call"]), PRICES), { sleep: async () => {} });
-  assert.deepEqual(calls, [["ai-call", "ptL2"], ["ai-call", "ptL3"], ["ai-call", "ptL4"]]);
-  const out = res.lines.find((l) => l.startsWith("AI calling"));
-  assert.match(out, /2 calls started/); assert.match(out, /Add credits first\./); assert.match(out, /1 already called by the AI/);
+test("Run's AI calls go to the same server line as Call selected with AI: owners already called are left out, and BAP can be closed", async () => {
+  const line = slice("const AI_OUTCOMES = {", "};") + "\n" + html.slice(html.indexOf("const AI_LIST_OUT = {"), html.indexOf("async function openAiList("));
+  const go = async (start) => {
+    const calls = [], plan = (id) => id === "L1" ? { lead_id: id, code: "called" } : { lead_id: id, code: "ready", point_id: "pt" + id };
+    const sb = { rpc: async (n, a) => { calls.push([n, a]); return n === "ai_call_list_plan" ? { data: { ok: true, billing: "plan", leads: a.p_leads.map(plan) } } : n === "ai_call_run_start" ? { data: start(a) } : { data: { ok: true, run: null } }; },
+      functions: { invoke: async (name) => { calls.push([name]); return { data: {} }; } } };
+    const m = new Function("sb", "blitzFacts", "document", "PRACTICE", "DEMO", "shownFor", "$", "localStorage", line + src + "\naiRunSet = (r) => { aiRun = r; };\nreturn { blitzPlan, blitzRun };")(sb, async (r) => r, { addEventListener() {} }, false, null, "me", () => null, null);
+    const facts = [1, 2, 3, 4, 5].map((i) => F({ id: i, phones: 1, aiPoints: ["pt" + i] }));
+    const res = await m.blitzRun(facts, m.blitzPlan(facts, new Set(["ai_call"]), PRICES), {});
+    assert.ok(!calls.some((c) => c[0] === "ai-call"), "the page itself places no calls");
+    return { calls, out: res.lines.find((l) => l.startsWith("AI calling")) };
+  };
+  const a = await go((x) => ({ ok: true, run: { id: "r1", phase: "done", total: x.p_leads.length, started: 0, items: [] } }));
+  assert.deepEqual(a.calls.find((c) => c[0] === "ai_call_run_start")[1].p_leads, ["L2", "L3", "L4", "L5"]);
+  assert.match(a.out, /4 calls going out now/); assert.match(a.out, /You can close BAP/); assert.match(a.out, /1 already called by the AI/);
+  const b = await go(() => ({ ok: false, needs_credits: true, reason: "Your minutes and credits ran out." })); assert.match(b.out, /no calls started\. Your minutes and credits ran out\./);
+  const c = await go(() => ({ ok: true, already: true, run: { id: "r0", phase: "done", total: 9, started: 3, items: [] } })); assert.match(c.out, /not started, because a list of AI calls is already going/);
 });
 
 test("the calling team gets the leads when it's set up; otherwise nothing is sent and the leads come back for a spreadsheet", async () => {
