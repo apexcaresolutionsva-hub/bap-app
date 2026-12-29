@@ -115,3 +115,27 @@ test("Pipeline has two plainly named buttons; the AI one only opens the check, a
   assert.match(html, /\$\("signout"\)\.onclick = \(\) => \{ stopAiRun\(/);
   assert.doesNotMatch(html, /10 calls a day/);
 });
+
+// Dec 29 2026: "Harder to find ai calling vs auto failing than it needed to be" (auto dialing). The only call button in sight was the dialer.
+test("Call with AI sits first at the top of Pipeline, beside the dialer, and each says who does the talking", () => {
+  const top = between('<div class="callPick"', '<div class="note hidden" id="bizNudge"');
+  assert.match(top, /class="primary" id="pAiBtn"[^>]*><b>Call with AI<\/b><small>The AI does the talking<\/small>/);
+  assert.match(top, /id="pDialBtn"[^>]*><b>Call my list myself<\/b><small>You do the talking<\/small>/);
+  assert.ok(top.indexOf("pAiBtn") < top.indexOf("pDialBtn"));
+  assert.ok(html.indexOf('class="callPick"') < html.indexOf('id="pStages"'));
+});
+
+test("the top button opens the same check on the ticked leads, or on every lead shown, and starts nothing itself", () => {
+  const f = between('$("pAiBtn").onclick = () => {', "\nasync function loadPipeline()");
+  const run = (sel, shown, aiRun = null) => {
+    const clicks = [], flashes = [], pSel = new Set(sel), btn = {};
+    const nodes = { pAiBtn: btn, pAiCalls: { classList: { contains: () => false }, scrollIntoView: () => clicks.push("scroll") }, pBulk: { querySelector: (q) => ({ click: () => clicks.push(q) }) } };
+    new Function("$", "aiRun", "pShown", "pSel", "pBoxes", "updateBulk", "flashMsg", "openAiList", f)((id) => nodes[id], aiRun, shown.map((lead_id) => ({ lead_id })), pSel, new Map(), () => {}, (t) => flashes.push(t), () => clicks.push("open"));
+    btn.onclick(); return { clicks, flashes, sel: [...pSel] };
+  };
+  assert.deepEqual(run([], ["A", "B", "C"]), { clicks: ["[data-ai-list]"], flashes: [], sel: ["A", "B", "C"] });
+  assert.deepEqual(run(["B"], ["A", "B", "C"]).sel, ["B"]);
+  assert.deepEqual(run([], ["A", "B"], { phase: "calling" }), { clicks: ["scroll"], flashes: [], sel: [] });
+  const none = run([], []); assert.deepEqual(none.clicks, []); assert.match(none.flashes[0], /No leads to call here/);
+  assert.doesNotMatch(f, /aiListRun|ai-call|functions\.invoke/);
+});

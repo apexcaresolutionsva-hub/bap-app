@@ -81,6 +81,12 @@ header.bar { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; d
 .bar .views .secStart::before { content: ""; position: absolute; left: -8px; top: 20%; bottom: 20%; border-left: 1px solid currentColor; opacity: .35; }
 .bar .views .moreBtn, .moreSheet { display: none; }
 .pipe { padding: 18px 22px; }
+.callPick { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; max-width: 520px; margin: 0 0 14px; }
+.callPick button { min-height: 56px; padding: 8px 10px; text-align: center; line-height: 1.3; }
+.callPick b, .callPick small { display: block; }
+.callPick b { font-size: 16px; }
+.callPick small { font-size: 13px; font-weight: 400; margin-top: 2px; }
+.callPick .ghost small { color: var(--muted); }
 .stages { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
 .selcell { width: 34px; padding-right: 0; }
 .selcell input { width: 18px; height: 18px; accent-color: var(--brand); cursor: pointer; }
@@ -627,15 +633,18 @@ tbody tr:last-child td { border-bottom: 0; }
     <span class="count" id="pCount">Pipeline</span>
     <span class="spacer"></span>
     <button class="primary small" id="pAddBtn" type="button">Add property</button>
-    <button class="small hidden" id="pDialBtn" type="button">Call my list</button>
     <label class="sub"><input type="checkbox" id="pDue"> Due for follow-up only</label>
+  </div>
+  <div class="callPick" role="group" aria-label="Two ways to call your list">
+    <button class="primary" id="pAiBtn" type="button"><b>Call with AI</b><small>The AI does the talking</small></button>
+    <button class="ghost hidden" id="pDialBtn" type="button"><b>Call my list myself</b><small>You do the talking</small></button>
   </div>
   <div class="note hidden" id="bizNudge" style="margin-bottom:10px">Set up your business profile once so contracts, deal pages and emails fill in automatically. <button class="primary small" id="bizGo" type="button">Set it up</button></div>
   <details class="panel hidden" id="pAdd"><summary style="cursor:pointer;font-weight:700">Add a property or bring a list</summary><div id="pAddForm" style="margin-top:8px"></div></details>
   <div class="panel hidden" id="dialPanel" style="margin-bottom:10px"></div>
   <div class="stages" id="pStages"></div>
   <div class="panel hidden" id="pBulk" role="region" aria-label="Selected leads"></div>
-  <div class="panel hidden" id="pAiCalls" role="region" aria-label="Call selected with AI"></div>
+  <div class="panel hidden" id="pAiCalls" role="region" aria-label="Call with AI"></div>
   <div class="panel hidden" id="pWork" role="region" aria-label="Work the selected leads"></div>
   <div class="table-wrap">
     <table>
@@ -5331,6 +5340,7 @@ function updateBulk(keepWork) {
     node.style.scrollMarginTop = (parseFloat(getComputedStyle(box).top) || 0) + box.offsetHeight + 10 + "px"; node.scrollIntoView({ behavior: "smooth", block: "start" }); } };
   aiCall.onclick = () => {
     const host = $("pAiCalls"), rows = pShown.filter((r) => pSel.has(r.lead_id)).map((r) => ({ lead_id: r.lead_id, label: r.address_line }));
+    if (!dialPoll) $("dialPanel").classList.add("hidden");   // one way to call on screen at a time; a dialing session keeps its panel (and one just starting shows itself again)
     openAiList(host, rows, { onPermission: () => perm.onclick() });
     below(host);
   };
@@ -5350,11 +5360,20 @@ function updateBulk(keepWork) {
     // stop below the "N selected" bar, which stays on screen (and wraps taller on phones), so the title and first tick show
     below(host.firstElementChild);
   };
-  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), work, aiCall, perm, sel, move, call, clear, msg));
+  box.append(el("div", { class: "row2", style: "align-items:center;gap:8px;flex-wrap:wrap" }, el("b", { text: n + " selected" }), ...(n < pShown.length ? [selAll] : []), aiCall, call, work, perm, sel, move, clear, msg));
 }
+// "Call with AI" at the top of Pipeline: the ticked leads, or every lead shown when none are ticked. It ticks them where the member can see it
+// and opens the same check as "Call selected with AI". Nothing is called until Start is pressed there.
+$("pAiBtn").onclick = () => {
+  const host = $("pAiCalls");
+  if (aiRun && aiRun.phase !== "done") { if (host.classList.contains("hidden")) openAiList(host, []); else host.scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  if (!pShown.length) { flashMsg("No leads to call here. Add a property or pick another stage first."); return; }
+  if (!pSel.size) { for (const r of pShown) { pSel.add(r.lead_id); const b = pBoxes.get(r.lead_id); if (b) b.checked = true; } updateBulk(); }
+  $("pBulk").querySelector("[data-ai-list]").click();
+};
 async function loadPipeline() {
   stageButtons();
-  $("pCount").textContent = "Loading…";
+  $("pCount").textContent = "Loading…"; $("pAiBtn").disabled = true;   // until the leads shown are known
   pSel.clear(); pBoxes.clear(); pShown = []; updateBulk();
   const inActive = pStage === "active" || pStage === "overdue" || pStage === "auction" || ACTIVE.includes(pStage);
   // one load of every active stage serves the filters and the chip counts; Dead and Closed load on their own
@@ -5362,7 +5381,7 @@ async function loadPipeline() {
     sb.rpc("pipeline_list", { p_stages: inActive ? ACTIVE : [pStage], p_due_only: $("pDue").checked }),
     sb.rpc("pipeline_flags"),
   ]);
-  const tb = $("pRows"); tb.textContent = "";
+  const tb = $("pRows"); tb.textContent = ""; $("pAiBtn").disabled = false;
   if (lr.error) { $("pCount").textContent = "Couldn't load the pipeline"; $("pEmpty").textContent = lr.error.message; $("pEmpty").classList.remove("hidden"); return; }
   const data = lr.data || [];
   pFlags = new Map(); pFlagsOk = !fr.error && Array.isArray(fr.data);
@@ -5843,9 +5862,9 @@ function outreachGuide(leave, onTerms) {
       step(4, "Get BAP's AI calling",
         el("ul", {}, el("li", {}, "In ", b("Account"), ", find ", b("AI seller calls"), " and press ", b("Optional settings"), " (or ", b("Change settings"), ")."),
           el("li", {}, "Add your business name, read the AI calling terms, tick the box and press ", b("Save settings"), ". Your owner or an admin does this once."),
-          el("li", {}, "For a list: in ", b("Pipeline"), ", select the leads and press ", b("Call selected with AI"), ". It shows who can be called and what it could cost before anything starts."),
+          el("li", {}, "For a list: open ", b("Pipeline"), " and press ", b("Call with AI"), " at the top for every lead shown, or tick some leads and press ", b("Call selected with AI"), ". It shows who can be called and what it could cost before anything starts."),
           el("li", {}, "For one lead: open it and press ", b("Call with AI"), " by the number.")),
-        el("p", {}, b("Call selected myself"), " is different. It dials owners for you to talk to, not the AI."),
+        el("p", {}, b("Call my list myself"), " and ", b("Call selected myself"), " are different. They dial owners for you to talk to, not the AI."),
         el("p", { class: "sub", text: "Your plan sets how much the AI can call: your plan's minutes first, then your credits. It never calls a number on a Do Not Call list. Until your own number is connected, it only practices and calls nobody." }),
         btn("Set up AI calls", () => openOutreachSettings("acctAiCalling"))),
       step(5, "Let your seller form do it for you",
@@ -6077,10 +6096,11 @@ function openListDialer(opts) {
   opts = opts || {};
   stopDialPoll();   // reopening builds a fresh panel; an old timer would keep updating the detached one
   const host = $("dialPanel"); host.classList.remove("hidden"); host.textContent = "";
+  if (!aiRun || aiRun.phase === "done") $("pAiCalls").classList.add("hidden");   // one way to call on screen at a time; AI calls going out keep their panel
   const body = el("div"), msg = el("p", { class: "sub", role: "status" });
   const close = el("button", { class: "link", type: "button", text: "Close" });
   close.onclick = () => { stopDialPoll(); host.classList.add("hidden"); };
-  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call my list" }), close), body, msg);
+  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call my list myself" }), close), body, msg);
   const say = (t, err) => { msg.className = err ? "msg err" : "sub"; msg.textContent = t || ""; };
   const RUNNING = ["starting", "live", "wrapup", "paused"];
 
@@ -6096,6 +6116,9 @@ function openListDialer(opts) {
       el("option", { value: "phone", text: "My cell phone (stay on the line)" }));
     try { const m0 = localStorage.getItem("bapDialMode"); if (m0 === "phone" || m0 === "browser") modeSel.value = m0; } catch (e) { /* remembering is optional */ }
     modeSel.onchange = () => { try { localStorage.setItem("bapDialMode", modeSel.value); } catch (e) { /* optional */ } };
+    const useAi = el("button", { class: "link", type: "button", text: "Call with AI" });
+    useAi.onclick = () => { if (start.disabled) return; host.classList.add("hidden"); const b = ids && $("pBulk").querySelector("[data-ai-list]"); (b || $("pAiBtn")).click(); };
+    body.append(el("p", { style: "margin:0 0 6px" }, el("b", { text: "You do the talking." }), " Want the AI to make the calls? ", useAi));
     body.append(el("p", { class: "sub", text: (ids ? "Dials " + label : "Dials the leads in " + label + (dueOnly ? " that are due for follow-up" : "")) +
       ", one at a time, up to 50 calls. Voicemails and no-answers are skipped on their own, and a lead is connected to you only when a person answers. " +
       "Numbers marked wrong, people who asked not to be contacted, and calls outside 9am to 8pm Monday to Saturday in the seller's time zone are skipped automatically." }),
@@ -6148,7 +6171,7 @@ function openListDialer(opts) {
   const gateView = (kind, d) => {
     body.textContent = "";
     if (kind === "member") {
-      body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Call my list is for BAP members." })),
+      body.append(el("p", { style: "margin:0 0 4px" }, el("b", { text: "Calling your list yourself is for BAP members." })),
         el("p", { class: "sub", text: "Members get dials included every month, then pay 5¢ a dial and 5¢ a connected minute from prepaid credits." }));
       if (NATIVE) { body.append(el("p", { class: "sub", text: "Plans are managed in your BAP account on the web." }), backBtn()); return; }
       const go = el("button", { class: "primary small", type: "button", text: "See plans" });
@@ -6218,7 +6241,7 @@ function openListDialer(opts) {
   };
   const topBox = el("div"), wrapHost = el("div"), endBox = el("div");
   const runView = (s) => {
-    if (topBox.parentNode !== body) { body.textContent = ""; body.append(topBox, wrapHost, endBox); }
+    if (topBox.parentNode !== body) { host.classList.remove("hidden"); body.textContent = ""; body.append(topBox, wrapHost, endBox); }
     topBox.textContent = ""; endBox.textContent = "";
     const c = s.current, k = s.counts || {};
     if (s.status === "wrapup" && prevDialStatus !== "wrapup") dialChime();   // a person answered
@@ -6643,7 +6666,7 @@ async function openAiList(host, rows, opts) {
   const body = el("div"), msg = el("p", { class: "sub", role: "status" });
   const close = el("button", { class: "link", type: "button", text: "Close" });
   close.onclick = () => { if (aiRun && aiRun.phase !== "done") return; aiRun = null; host.classList.add("hidden"); };
-  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call selected with AI" }), close), body, msg);
+  host.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Call with AI" }), close), body, msg);
   if (PRACTICE || DEMO) { msg.textContent = "This is practice, so nobody is called here."; return; }
   msg.textContent = "Checking " + plural(rows.length, "lead") + "…";
   const got = await aiListPlan(rows);
@@ -7119,7 +7142,7 @@ async function aiCallingPanel() {
     }
   } else {
     // migration 134: the per-number opt-in box is the only gate, so calls work without turning anything on here
-    host.append(el("p", { class: "sub" }, el("b", { text: "Ready" }), " · Open a lead, mark a number opted in to AI calls, then tap Call with AI. For a list, select leads in Pipeline and tap Call selected with AI. " +
+    host.append(el("p", { class: "sub" }, el("b", { text: "Ready" }), " · Open a lead, mark a number opted in to AI calls, then tap Call with AI. For a list, open Pipeline and tap Call with AI at the top. " +
       "Without settings, the AI calls for " + (s.business_name || "your company name") + " as Alex."));
     if (st.can_manage) {
       const opt = el("button", { class: "small", type: "button", text: "Optional settings" });
@@ -8263,7 +8286,7 @@ async function openBlitz(host, rows, opts) {
       else {
         const b = el("button", { class: "small primary", type: "button", text: "Start calling " + ids.length + " lead" + (ids.length === 1 ? "" : "s") });
         b.onclick = () => { if ($("pipe").classList.contains("hidden")) setView("pipe"); openListDialer({ leadIds: ids }); };
-        after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, el("span", { class: "sub", text: "Opens Call my list on these leads. You start each session." })));
+        after.append(el("div", { class: "row2", style: "margin-top:6px" }, b, el("span", { class: "sub", text: "Opens Call my list myself on these leads. You do the talking and start each session." })));
       }
     }
     if (res.teamIds && res.teamIds.length) {
