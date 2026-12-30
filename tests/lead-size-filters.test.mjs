@@ -13,7 +13,7 @@ function screen() {
   const $ = (id) => nodes[id] ??= { value: "", checked: false, textContent: "", hidden: true, querySelectorAll: () => [],
     classList: { toggle(c, on) { nodes[id].hidden = on; }, add() { nodes[id].hidden = true; } } };
   $("sort").value = "score";
-  const src = slice("function natSqft(", "function openNational()") + slice("// bathrooms and square feet (0 = any)", "let timer;") +
+  const src = slice("const stackFlags = ", "// live counts") + slice("function natSqft(", "function openNational()") + slice("// bathrooms and square feet (0 = any)", "let timer;") +
     slice("const filtersActive = ", "function shortMoney(") + slice("function rpcArgs(", "async function search()");
   const api = new Function("$", "window", "checked", "ptypeSel", "kindsArg", "leadMap", "mapReady", "listOpen", "countyRows", "NEAREST_OK", "redrawArea", "setDrawUi",
     "let drawArea = null, drawing = null;\n" + src + "\nreturn { filters, applyFilters, filtersActive, mapArgs, rpcArgs, sizeCheck };")(
