@@ -16,7 +16,7 @@ function cut(startText) {
 }
 function load(mapQ = "", bounds = null) {
   const src = [cut("const US_STATES = {"), cut("function stateCode(s)"), cut("function splitPlaceQuery(q)"),
-    cut("const NAT_MAX_SPAN"), cut("function natArea(typed)"), cut("function natScope(types, ptypes)")].join("\n");
+    cut("const NAT_MAX_SPAN"), cut("function natArea(typed)"), cut("function natScope(types, ptypes, free)")].join("\n");
   const leadMap = bounds && { getBounds: () => ({ getWest: () => bounds[0], getSouth: () => bounds[1], getEast: () => bounds[2], getNorth: () => bounds[3] }) };
   return new Function("$", "leadMap", "mapReady", src + "\nreturn { natArea, natScope };")(() => ({ value: mapQ }), leadMap, !!bounds);
 }

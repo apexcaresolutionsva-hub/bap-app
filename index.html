@@ -2282,7 +2282,7 @@ function mapFeatures(data) {
   }));
 }
 // what the "not covered" note's button does, in plain words: the count costs the member nothing; adding is what's paid
-const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens and vacant homes in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
+const NATIONWIDE_HELP = "Nationwide leads come from a data vendor and cover pre-foreclosure, auction, probate, tax liens, vacant homes and homes with no open mortgage on record in any US county. Counting them here costs you nothing, and nothing is added. Each home you then add uses one nationwide lead from your plan, then credits. The Nationwide leads button at the bottom of the map does the same.";
 let emptyNoteClosed = false;   // closed once, it stays closed for this visit (the Nationwide leads button stays on the map)
 // each refresh gets a number; an answer for an older view (slow when the database is busy) is dropped,
 // so it can't overwrite the count and pins of the view on screen ("594 leads in view" with no pins)
@@ -2552,7 +2552,7 @@ function openGuide() {
     ["Property type", "In Filters, tick single family, duplex to fourplex, apartments, condo, mobile home or land. Types come from county and state property records and fill in automatically over time; untick the last box to hide homes whose type isn't known yet. Nationwide leads let you tick several types at once too."],
     ["Sort: Nearest to map center", "In the list, sorts leads by distance from the middle of the map. Center the map on yourself (📍) first."],
     ["BAP score", "0 to 100. Higher means more signs the owner may want to sell (auction soon, taxes owed, absentee, inherited, long ownership)."],
-    ["Nationwide leads", "For areas BAP's free county data doesn't cover yet. Pulls pre-foreclosure, auction, probate, tax lien and vacant homes for any US county. Each property you save uses one nationwide lead from your plan."],
+    ["Nationwide leads", "For areas BAP's free county data doesn't cover yet. Pulls pre-foreclosure, auction, probate, tax lien, vacant and free-and-clear homes for any US county. Free and clear means no open mortgage in county loan records, which isn't proof. Each property you save uses one nationwide lead from your plan."],
     ["Draw area", "Outline a neighborhood on the map; the count and list then show only leads inside it."],
     ["AI deal analysis", "Open a lead, tap Add to pipeline, then Run AI analysis. It reviews what BAP already has (no skip trace, no paid lookups) and writes a one-screen deal summary. Research this lead runs every research step at once: value and comps, owner phones, then the summary."],
     ["Value & comps", "As-is value, rent and nearby comparable homes with beds, baths, year and size. Re-opening within 30 days is free."],
@@ -4187,10 +4187,12 @@ async function openDetail(id) {
   const tags = [p.absentee && "Absentee", p.out_of_state && "Out of state", p.corporate_owner && "Company-owned",
     p.senior_exempt && "Senior (65+)", p.homestead && "Homestead"].filter(Boolean).join(", ");
   fact("Owner signals", tags);
+  const loan = p.loan_record, loanAsOf = loan && loan.checked ? " Checked " + new Date(loan.checked + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) + "." : "";
+  if (loan) fact("Loan", loan.no_mortgage ? NO_MORTGAGE_NOTE + loanAsOf : "County loan records show an open mortgage." + loanAsOf);
   stackFetch([id]).then((got) => {
     const s = got && got.get(id); if (!s) return;
     if (s.n >= 2) fact("On " + s.n + " lists", listNames(s.m).join(", "));
-    if (s.m & 128) fact("Loan", "Likely paid off. This is an estimate: the last deed on record is 30+ years old and no foreclosure is on file. BAP hasn't seen the mortgage record");
+    if (s.m & 128 && !loan) fact("Loan", "Likely paid off. This is an estimate: the last deed on record is 30+ years old and no foreclosure is on file. BAP hasn't seen the mortgage record");
   });
   const photoBox = el("div"); box.append(photoBox, facts);
   // look the property up elsewhere in one click
@@ -4991,6 +4993,9 @@ $("vInbox").onclick = () => setView("inbox");
 const NAT_TYPES = [["pre_foreclosure", "Pre-foreclosure (notice of default / lis pendens)"], ["foreclosure_sale", "Foreclosure auction scheduled"],
   ["probate", "Inherited property (probate)"], ["deceased_owner", "Owner deceased"], ["tax_lien", "Tax lien"], ["vacant", "Vacant"],
   ["absentee", "Absentee owner"], ["out_of_state", "Out-of-state owner"]];
+// Free and clear from county loan records (Dec 30 2026). A missing record isn't proof, so the words under the box and on the lead page say so.
+const NAT_LOANS = [["free_clear", "No open mortgage on record (free and clear)"]];
+const NO_MORTGAGE_NOTE = "No open mortgage was found in county loan records. That isn't proof: a private loan, a line of credit or a loan the records missed may still be owed, and so may taxes or liens. Get a title search before you buy.";
 // where to search: a ZIP or "City, ST" typed in the panel, else the 5-digit ZIP in the map search, else the map view
 const NAT_MAX_SPAN = 1.5;   // degrees; the server refuses a bigger map view (keep in step with national-leads)
 function natArea(typed) {
@@ -5033,7 +5038,9 @@ function natChecks(legend, opts, picked, anyLabel, onChange) {
   return { node: el("fieldset", { class: "natGroup" }, el("legend", { text: legend }), box), values };
 }
 // what one search covers, in words, for the line under the boxes
-function natScope(types, ptypes) {
+function natScope(types, ptypes, free) {
+  if (free) return types.length ? "Only homes that match " + (types.length === 1 ? "that lead type" : "at least one of those lead types") + " and have no open mortgage on record."
+    : "Any home with no open mortgage on record. Tick a lead type too for the most motivated owners.";
   if (types.length < 2 && ptypes.length < 2) return "";
   const lt = types.length === 1 ? "1 lead type" : types.length + " lead types", pt = !ptypes.length ? "any property type" : ptypes.length === 1 ? "1 property type" : ptypes.length + " property types";
   return "One search covers " + lt + " and " + pt + ". A home that matches more than one is counted and added once.";
@@ -5065,9 +5072,11 @@ function openNational() {
     whereMsg.style.color = !where || where.bad || where.big ? "var(--sale)" : "";
   };
   // `last` is set once a count has run: a changed search can't add its next page to the old list
-  const reset = () => { if (last) moreBtn.classList.add("hidden"); show.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values()); };
+  const reset = () => { if (last) moreBtn.classList.add("hidden"); show.classList.add("hidden"); msg.textContent = ""; last = null; scope.textContent = natScope(types.values(), ptypes.values(), noLoan()); loanMsg.textContent = noLoan() ? NO_MORTGAGE_NOTE : ""; };
   const fp = (filters().ptypes || []).filter((x) => NAT_PTYPES.some(([v]) => v === x));
   const types = natChecks("Lead types (tick one or more)", NAT_TYPES, ["pre_foreclosure"], "", () => reset());
+  const loans = natChecks("Mortgage", NAT_LOANS, [], "", () => reset()), noLoan = () => loans.values().includes("free_clear");
+  const loanMsg = el("p", { class: "sub", style: "margin:2px 0 0", role: "status" });
   const ptypes = natChecks("Property types", NAT_PTYPES, fp, "Any property type", () => reset());
   const scope = el("p", { class: "sub", style: "margin:6px 0 0" });
   const beds = el("select", {}, el("option", { value: "0", text: "Any number of bedrooms" }),
@@ -5096,7 +5105,7 @@ function openNational() {
   card.append(el("div", { class: "row2", style: "justify-content:space-between;align-items:center" }, el("h3", { style: "margin:0", text: "Nationwide leads" }), close),
     el("p", { class: "sub", text: "Court, county recorder and assessor records for any US county: foreclosures, auctions, probate, liens and owner details. Count them, then tick the homes you want and add just those to your pipeline." }),
     el("label", {}, "Where", place), whereMsg,
-    types.node, ptypes.node, scope,
+    types.node, loans.node, loanMsg, ptypes.node, scope,
     el("label", { style: "margin-top:10px" }, "Bedrooms", beds), el("label", { style: "margin-top:8px" }, "Bathrooms", baths),
     el("fieldset", { class: "natGroup" }, el("legend", { text: "Square feet" }),
       el("div", { style: "display:flex;gap:8px;align-items:center" }, sqMin, el("span", { class: "sub", text: "to" }), sqMax)), sizeMsg,
@@ -5114,12 +5123,12 @@ function openNational() {
   sqMin.onkeydown = sqMax.onkeydown = place.onkeydown;
   const ask = () => {
     const q = natSqft(sqMin.value, sqMax.value);
-    return { types: types.values(), ptypes: ptypes.values(), area: where.area, beds_min: +beds.value || 0,
+    return { types: types.values(), ptypes: ptypes.values(), area: where.area, beds_min: +beds.value || 0, ...(noLoan() ? { free_clear: true } : {}),
       ...(+baths.value ? { baths_min: +baths.value } : {}), ...(q.min ? { sqft_min: q.min } : {}), ...(q.max ? { sqft_max: q.max } : {}) };
   };
   const ready = () => {
     if (!where || where.bad || where.big) { showWhere(); msg.textContent = whereMsg.textContent; return false; }
-    if (!types.values().length) { msg.textContent = "Tick at least one lead type."; return false; }
+    if (!types.values().length && !noLoan()) { msg.textContent = "Tick at least one lead type, or No open mortgage on record."; return false; }
     const q = natSqft(sqMin.value, sqMax.value);
     if (q.bad) { msg.textContent = q.bad; return false; }
     return true;
@@ -5175,7 +5184,8 @@ function openNational() {
     open.onclick = () => { wrap.remove(); openDetail(h.id); };
     const row = el("label", { style: "border:1px solid var(--line);border-radius:var(--radius);padding:8px 10px;display:grid;grid-template-columns:auto 1fr auto;gap:3px 8px;align-items:start;background:var(--bg);cursor:pointer" },
       box, el("div", { style: "display:grid;gap:3px" }, el("b", { text: where2 }), facts ? el("div", { class: "sub", text: facts }) : null,
-        (h.signals || []).length ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...h.signals.map((t) => el("span", { class: "badge warn", text: t }))) : null, state), open);
+        (h.signals || []).length || h.no_mortgage === true ? el("div", { style: "display:flex;gap:4px;flex-wrap:wrap" }, ...(h.signals || []).map((t) => el("span", { class: "badge warn", text: t })),
+          h.no_mortgage === true ? el("span", { class: "badge", title: NO_MORTGAGE_NOTE, text: "No open mortgage on record" }) : null) : null, state), open);
     const x = { box, home: h, row, state };
     rows.set(h.id, x);
     box.onchange = sumUp;
