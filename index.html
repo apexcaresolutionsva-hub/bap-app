@@ -223,7 +223,7 @@ aside.filters h2:first-child { margin-top: 0; }
 .panel .natPick input { width: 18px; height: 18px; padding: 0; margin: 0; flex: none; accent-color: var(--brand); }
 .row2 { display: flex; gap: 8px; align-items: center; }
 input[type=range] { width: 100%; accent-color: var(--brand); }
-.filters select, .filters input[type=search] { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+.filters select, .filters input[type=search], .filters input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid var(--line);
   border-radius: var(--radius); background: var(--bg); }
 .saved { display: grid; gap: 8px; }
 .hint { margin: -4px 0 8px; font-size: 12px; color: var(--muted); }
@@ -537,6 +537,13 @@ tbody tr:last-child td { border-bottom: 0; }
     <h2>Bedrooms</h2>
     <p class="hint">For sober living, co-living, group homes and house hacking. Bedroom counts come from county records, which most counties outside Texas don't publish yet. For a bedroom search anywhere in the US, use Nationwide leads on the map.</p>
     <select id="fBeds"><option value="">Any</option><option value="2">2+ bedrooms</option><option value="3">3+ bedrooms</option><option value="4">4+ bedrooms</option><option value="5">5+ bedrooms</option><option value="6">6+ bedrooms</option></select>
+    <h2>Bathrooms</h2>
+    <p class="hint">Leaves out homes with no bathroom count on record. So far BAP has those counts almost only in Dallas County, TX. For a bathroom search anywhere in the US, use Nationwide leads on the map.</p>
+    <select id="fBaths" aria-label="Bathrooms"><option value="">Any</option><option value="1">1+ bathrooms</option><option value="1.5">1.5+ bathrooms</option><option value="2">2+ bathrooms</option><option value="2.5">2.5+ bathrooms</option><option value="3">3+ bathrooms</option><option value="4">4+ bathrooms</option><option value="5">5+ bathrooms</option></select>
+    <h2>Square feet</h2>
+    <p class="hint">The size of the building, not the lot. Leaves out homes with no size on record. About 4 in 10 leads have one so far.</p>
+    <div class="row2"><input type="text" inputmode="numeric" autocomplete="off" maxlength="12" id="fSqMin" placeholder="No minimum" aria-label="Smallest square feet"><span class="sub">to</span><input type="text" inputmode="numeric" autocomplete="off" maxlength="12" id="fSqMax" placeholder="No maximum" aria-label="Largest square feet"></div>
+    <p class="hint hidden" id="fSqMsg" role="status" style="margin:6px 0 0;color:var(--sale)"></p>
     <h2>Auction date</h2>
     <select id="fSale">
       <option value="">Any time</option><option value="14">Within 14 days</option>
@@ -1765,9 +1772,24 @@ function ptypeSel() {   // [] = any type; otherwise the picked types plus 'unkno
   if (!picked.length) return [];
   return $("fPtypeUnknown") && $("fPtypeUnknown").checked ? [...picked, "unknown"] : picked;
 }
+// bathrooms and square feet (0 = any). Boxes that can't be read are not used, and sizeCheck() says what to fix.
+function sizeSel() {
+  if (!$("fBaths")) return {};
+  const q = natSqft($("fSqMin").value, $("fSqMax").value);
+  return { baths: +$("fBaths").value || 0, sqmin: q.min || 0, sqmax: q.max || 0 };
+}
+const sizeOn = (f) => !!(f.baths || f.sqmin || f.sqmax);
+const sizeArgs = (f) => ({ ...(f.baths ? { p_baths_min: f.baths } : {}), ...(f.sqmin ? { p_sqft_min: f.sqmin } : {}), ...(f.sqmax ? { p_sqft_max: f.sqmax } : {}) });
+const SIZE_GAPS = "Many counties don't publish bathroom counts or sizes, and homes without them are left out.";
+function sizeCheck() {   // true when the size boxes can be used
+  const bad = natSqft($("fSqMin").value, $("fSqMax").value).bad || "";
+  $("fSqMsg").textContent = bad ? bad + " Size isn't used until this is fixed." : ""; $("fSqMsg").classList.toggle("hidden", !bad);
+  return !bad;
+}
 function filters() {
   return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: checked("fFlags"),
     sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(), beds: $("fBeds") ? (+$("fBeds").value || 0) : 0,
+    ...sizeSel(),
     area: (typeof drawArea !== "undefined" && drawArea) ? drawArea : null };
 }
 function applyFilters(f) {
@@ -1775,6 +1797,7 @@ function applyFilters(f) {
     $(box).querySelectorAll("input").forEach((i) => { i.checked = (vals || []).includes(i.value); });
   if (window.renderCountyChips) renderCountyChips();
   $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet; if ($("fBeds")) $("fBeds").value = f.beds ? String(f.beds) : "";
+  if ($("fBaths")) { $("fBaths").value = f.baths ? String(f.baths) : ""; $("fSqMin").value = f.sqmin ? String(f.sqmin) : ""; $("fSqMax").value = f.sqmax ? String(f.sqmax) : ""; sizeCheck(); }
   if ($("fPtypes")) { const pts = f.ptypes || []; $("fPtypes").querySelectorAll('input[data-f="ptype"]').forEach((i) => { i.checked = pts.includes(i.value); });
     if ($("fPtypeUnknown")) $("fPtypeUnknown").checked = !pts.length || pts.includes("unknown"); }
   if (typeof drawArea !== "undefined") { drawArea = f.area || null; drawing = null; redrawArea(); setDrawUi(); } $("fScore").value = f.score || 0; $("fScoreVal").textContent = f.score || 0;
@@ -1784,6 +1807,7 @@ let timer;
 const refresh = () => { clearTimeout(timer); timer = setTimeout(() => { state.page = 0; refreshMap(); updateFacets(filters()); if (listOpen) search(); }, 250); };
 document.addEventListener("change", (e) => { if (e.target.closest("#filters") || e.target.id === "sort") refresh(); });
 $("fQ").addEventListener("input", refresh);
+for (const id of ["fSqMin", "fSqMax"]) { $(id).addEventListener("change", sizeCheck); $(id).addEventListener("input", () => $("fSqMsg").classList.add("hidden")); }
 $("fScore").addEventListener("input", () => { $("fScoreVal").textContent = $("fScore").value; refresh(); });
 
 /* ---------- my business profile: fills contracts, deal pages and emails ---------- */
@@ -2207,14 +2231,14 @@ const KIND_COLORS = { pre_foreclosure: "#d1342f", foreclosure_sale: "#8e1b1b", t
   code_violation: "#2a78d6", unsafe_structure: "#9a3412", land_purchase: "#15803d", bank_owned: "#b91c1c", land_bank: "#4d7c0f", probate: "#0f8b8d", vacant: "#6b7280", other: "#a16207", owner: "#64748b" };
 const APPROX_LABEL = { zip: "its zip code", city: "its city", county: "its county" };
 let leadMap = null, mapTimer = null, listOpen = false, mapReady = false;
-const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
+const filtersActive = (f) => !!(f.counties.length || f.kinds.length || f.flags.length || f.score > 0 || f.sale || f.q || f.sweet || f.beds || sizeOn(f) || (f.ptypes && f.ptypes.length) || (typeof drawArea !== "undefined" && drawArea));
 function mapArgs(f) {
   const b = leadMap.getBounds();
   return { p_west: b.getWest(), p_south: b.getSouth(), p_east: b.getEast(), p_north: b.getNorth(), p_zoom: Math.round(leadMap.getZoom()),
     p_counties: f.counties.length ? f.counties : null, p_kinds: kindsArg(f), p_flags: f.flags.length ? f.flags : null,
     p_min_score: f.score, p_sale_days: f.sale ? +f.sale : null, p_q: f.q || null,
     p_price_min: f.sweet ? 100000 : null, p_price_max: f.sweet ? 200000 : null, p_area: drawArea ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}), ...sizeArgs(f) };
 }
 function shortMoney(v) { if (v == null) return ""; const n = Number(v); return n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1000) + "K"; }
 function mapFeatures(data) {
@@ -2262,7 +2286,7 @@ async function refreshMap() {
         el("button", { class: "x", type: "button", "aria-label": "Close this note", title: "Close", text: "\u00d7", onclick: () => { emptyNoteClosed = true; me.classList.add("hidden"); } }));
       me.classList.remove("hidden");
     } else {
-    const lead = el("span", { text: active ? "No leads match these filters here. Zoom out, or clear a filter. "
+    const lead = el("span", { text: active ? "No leads match these filters here. " + (sizeOn(f) ? SIZE_GAPS + " " : "") + "Zoom out, or clear a filter. "
       : "BAP has no county lists for this area yet. " });
     me.append(lead,
       el("button", { class: "small", type: "button", text: "Count nationwide leads here", onclick: () => $("natBtn").click() }),
@@ -3807,7 +3831,7 @@ function rpcArgs(f, limit, offset) {
     ...(f.sort === "nearest" && leadMap && mapReady ? { p_sort: "score", ...(NEAREST_OK ? { p_sort: "nearest", p_cx: leadMap.getCenter().lng, p_cy: leadMap.getCenter().lat } : {}) } : {}),
     ...(f.counties.length && countyRows ? countyBox(countyRows, f.counties) || {} : {}),
     p_area: (typeof drawArea !== "undefined" && drawArea) ? JSON.stringify(drawArea) : null,
-    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}) };
+    ...(f.ptypes && f.ptypes.length ? { p_ptypes: f.ptypes } : {}), ...(f.beds ? { p_beds_min: f.beds } : {}), ...sizeArgs(f) };
 }
 async function search() {
   const f = filters();
@@ -3843,7 +3867,8 @@ function render() {
   const from = state.total ? state.page * PAGE + 1 : 0, to = state.page * PAGE + state.rows.length;
   $("count").textContent = state.total.toLocaleString("en-US") + (state.total === 1 ? " lead" : " leads");
   $("empty").classList.toggle("hidden", state.rows.length > 0);
-  $("empty").textContent = "No leads match these filters. Clear a filter or lower the minimum score.";
+  const sf = filters();
+  $("empty").textContent = "No leads match these filters. " + (sizeOn(sf) ? SIZE_GAPS + " " : "") + "Clear a filter or lower the minimum score.";
   $("pageInfo").textContent = state.total ? from.toLocaleString() + "–" + to.toLocaleString() + " of " + state.total.toLocaleString() : "";
   $("prev").disabled = state.page === 0; $("next").disabled = to >= state.total;
   for (const r of state.rows) {
@@ -3856,7 +3881,8 @@ function render() {
     const tr = el("tr", { tabindex: "0" },
       el("td", {}, scoreBadge(r.motivation_score)),
       el("td", {}, el("div", { class: "addr", text: r.address_line || "Address unknown" }),
-        el("div", { class: "sub", text: [[r.city, r.zip].filter(Boolean).join(" "), r.county + " County"].filter(Boolean).join(", ") })),
+        el("div", { class: "sub" }, [[r.city, r.zip].filter(Boolean).join(" "), r.county + " County"].filter(Boolean).join(", "),
+          sf.beds || sizeOn(sf) ? el("div", { text: [r.beds ? Number(r.beds) + " bd" : "", r.baths ? Number(r.baths) + " ba" : "", r.sqft ? Number(r.sqft).toLocaleString("en-US") + " sq ft" : ""].filter(Boolean).join(" · ") }) : null)),
       el("td", {}, el("div", { text: title(r.owner_name) || (hidden ? (DEMO ? "Hidden in the demo" : "Open the lead to see") : "Not on file") }),
         r.out_of_state ? el("div", { class: "sub", text: "Lives out of state" }) : null),
       el("td", {}, chips),
@@ -4169,7 +4195,7 @@ $("closeDrawer").onclick = closeDetail; $("scrim").onclick = closeDetail;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
 $("openFilters").onclick = () => { $("filters").classList.add("open"); $("scrim").classList.remove("hidden"); };
 $("fClose").onclick = closeDetail;
-$("fApply").onclick = () => { closeDetail(); refresh(); };
+$("fApply").onclick = () => { if (!sizeCheck()) { $("fSqMin").focus(); return; } closeDetail(); refresh(); };
 $("fClear").onclick = () => { applyFilters({}); refresh(); };
 
 
@@ -5000,6 +5026,9 @@ function openNational() {
     sizeMsg.textContent = q.bad || (+baths.value || q.min || q.max ? "Homes with no bathroom count or size on record may be left out." : "");
     sizeMsg.style.color = q.bad ? "var(--sale)" : "";
   };
+  const f0 = filters();
+  baths.value = String(f0.baths || 0); if (f0.sqmin) sqMin.value = String(f0.sqmin); if (f0.sqmax) sqMax.value = String(f0.sqmax);
+  showSize();
   const max = el("select", {}, ...[25, 50, 100, 250].map((n) => el("option", { value: String(n), text: String(n) + " at a time" })));
   max.value = "25";
   const check = el("button", { type: "button", class: "primary small", text: "Count them first" });
@@ -9811,6 +9840,7 @@ $("savedSel").onchange = () => {
   applyFilters(JSON.parse(o.dataset.filters)); state.page = 0; refreshMap(); if (listOpen) search(); else if (filtersActive(filters())) openList();
 };
 $("saveList").onclick = async () => {
+  if (!sizeCheck()) { $("fSqMin").focus(); return; }
   const name = (prompt("Name this list", "") || "").trim(); if (!name) return;
   const { error } = await sb.from("saved_lists").upsert({ name, filters: filters(), updated_at: new Date().toISOString() }, { onConflict: "user_id,name" });
   if (error) { alert("Couldn't save the list: " + error.message); return; }
