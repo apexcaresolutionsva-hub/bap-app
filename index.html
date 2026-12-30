@@ -531,6 +531,13 @@ tbody tr:last-child td { border-bottom: 0; }
     <p class="hint">Narrows the list: the owner must match every checked box. Owner details are only available in some counties so far.</p>
     <div class="checks" id="fFlags"></div>
     <p class="hint hidden" id="fFlagsNone" style="margin-top:6px">No owner details for the area on the map yet. Move the map to a county that has them (some Texas counties so far) or zoom out.</p>
+    <div id="fStackBox" class="hidden">
+    <h2>Stacked lists</h2>
+    <p class="hint">A home on several lists at once is often the most motivated. Records that say the same thing count once: unpaid taxes and a tax sale are one list. <button class="link" id="fStackWhy" type="button">What counts, and where it comes from</button></p>
+    <select id="fLists" aria-label="How many lists a home is on"><option value="">Any number of lists</option><option value="2">On 2+ lists</option><option value="3">On 3+ lists</option><option value="4">On 4+ lists</option><option value="5">On 5+ lists</option></select>
+    <div class="hint hidden" id="fStackNote" style="margin-top:6px"></div>
+    <div class="checks" id="fStack" style="margin-top:8px"></div>
+    </div>
     <h2>Property type</h2>
     <p class="hint">Single family, duplexes, mobile homes and more. Types come from county and state property records; homes whose type isn't known yet stay in the list unless you untick the last box.</p>
     <div class="checks" id="fPtypes"></div>
@@ -828,7 +835,7 @@ const PRACTICE_READS = new Set(["my_goal", "lead_map", "lead_search", "lead_face
   "my_deal_models", "match_contacts", "deal_for_lead", "deal_for_listing", "contract_library", "contract_vault", "rehab_for_lead", "public_deal",
   "pipeline_list", "pipeline_flags", "today_overview", "pipeline_lead", "my_usage", "my_services", "my_deal_targets", "my_business", "match_my_buyers", "map_coverage",
   "list_states", "directory_top", "property_valuation", "geocode_address", "inbox_list", "inbox_thread", "inbox_unread", "land_buyer_counties",
-  "my_service_costs", "consent_phones", "dscr_basis"]);
+  "my_service_costs", "consent_phones", "lead_stack_for", "dscr_basis"]);
 function practiceToast(text) {
   let t = document.getElementById("practiceToast");
   if (!t) { t = document.createElement("div"); t.id = "practiceToast"; t.setAttribute("role", "status");
@@ -1302,7 +1309,17 @@ const KINDS = {
   owner_signal: "No filing yet (owner signals only)"   // homes with no public filing, only owner signals like absentee or senior
 };
 const FLAGS = { absentee: "Absentee owner", out_of_state: "Out-of-state owner", senior: "Senior (65+)",
-  corporate: "Company-owned", homestead: "Owner lives there", land: "Vacant land (no building)" };   // high equity returns once equity estimates are loaded
+  corporate: "Company-owned", homestead: "Owner lives there", land: "Vacant land (no building)" };
+// Dec 30 2026 (migration 172): lists that need more than one field, and how many lists a home is on. Sent to the server inside p_flags.
+const STACK = { money_trouble: ["Money trouble on record", "Unpaid property taxes, a tax lien or tax sale, or a foreclosure, from county and court records"],
+  paid_off: ["Likely paid off (estimate)", "Free and clear: same owner for 30+ years and no foreclosure on file. BAP hasn't seen the mortgage record, so check for loans before you offer"],
+  high_equity: ["High equity, 50%+ (estimate)", "County value minus a loan worked out from the sale date. Texas and Virginia only so far"],
+  landlord: ["Long-time landlord", "Owner lives elsewhere and has had the property 15+ years"],
+  estate: ["Estate or heirs", "Probate, an owner who has died, or an owner name that says estate or heirs"] };
+const LISTS = [[1, "Taxes"], [2, "Foreclosure"], [4, "Code violations"], [8, "Vacant"], [16, "Estate or heirs"], [32, "Absentee owner"], [64, "Senior owner"], [128, "Likely paid off (estimate)"]];
+const listNames = (m) => LISTS.filter(([b]) => m & b).map(([, t]) => t);
+const LISTS_WHY = "The eight lists: unpaid property taxes (tax delinquent, tax lien or tax sale), foreclosure (pre-foreclosure, foreclosure sale or bank-owned), code violations, vacant, estate or heirs, absentee owner, senior owner, and likely paid off. " +
+  "They come from county, city and court records, plus the national data on homes you add from Nationwide leads. Likely paid off is an estimate from the last deed date. Owner lists only cover counties that publish owner details, so no match can also mean the county doesn't publish it. Counts update overnight.";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, attrs = {}, ...kids) => {
@@ -1703,11 +1720,11 @@ function buildCountyPicker() {
 // map, the lead list, the counts and exports (owner's call). It is still scored, and tapping or searching the house
 // still shows everything BAP has on it. The address card looks the house up by number and street. Both wait until the
 // server has migration 100, then switch on.
-let HIDE_NO_FILING = false, ADDR_LOOKUP = false;
+let HIDE_NO_FILING = false, ADDR_LOOKUP = false, STACK_OK = false;
 async function loadLeadFeatures() {
   try {
     const { data, error } = await sb.rpc("lead_filters_supported");
-    if (!error && Array.isArray(data)) { HIDE_NO_FILING = data.includes("any_filing"); ADDR_LOOKUP = data.includes("lead_at_address"); }
+    if (!error && Array.isArray(data)) { HIDE_NO_FILING = data.includes("any_filing"); ADDR_LOOKUP = data.includes("lead_at_address"); STACK_OK = data.includes("stack"); }
   } catch (e) { /* older server: everything behaves as before */ }
 }
 // the lead types to send: what's ticked, or with nothing ticked, every home that has a filing
@@ -1739,7 +1756,15 @@ async function buildStaticFilters() {
   const f = $("fFlags"); if (!f.childElementCount)
     for (const [v, t] of Object.entries(FLAGS)) f.append(el("label", {}, el("input", { type: "checkbox", value: v, "data-f": "flag" }), t,
       el("span", { class: "n" })));
+  const st = $("fStack"); if (st && STACK_OK && !st.childElementCount) {
+    for (const [v, [t, why]] of Object.entries(STACK)) st.append(el("label", { title: why }, el("input", { type: "checkbox", value: v, "data-f": "flag" }), t));
+    $("fStackNote").textContent = LISTS_WHY;
+    $("fStackWhy").onclick = () => $("fStackNote").classList.toggle("hidden");
+    $("fStackBox").classList.remove("hidden");
+  }
 }
+// the stacked-list picks travel inside flags, so saved lists, the map, the counts and exports all carry them
+const stackFlags = () => $("fStack") ? [...checked("fStack"), ...($("fLists").value ? ["lists_" + $("fLists").value] : [])] : [];
 // live counts: what each unchecked box would give with the other choices; zero options are dimmed
 let facetSeq = 0;   // only the newest answer may change the boxes (an older, slower one can arrive after it)
 async function updateFacets(f) {
@@ -1787,14 +1812,15 @@ function sizeCheck() {   // true when the size boxes can be used
   return !bad;
 }
 function filters() {
-  return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: checked("fFlags"),
+  return { counties: checked("fCounties"), kinds: checked("fKinds"), flags: [...checked("fFlags"), ...stackFlags()],
     sale: $("fSale").value, score: +$("fScore").value, q: $("fQ").value.trim(), sort: $("sort").value, sweet: $("fSweet").checked, ptypes: ptypeSel(), beds: $("fBeds") ? (+$("fBeds").value || 0) : 0,
     ...sizeSel(),
     area: (typeof drawArea !== "undefined" && drawArea) ? drawArea : null };
 }
 function applyFilters(f) {
-  for (const [box, vals] of [["fCounties", f.counties], ["fKinds", f.kinds], ["fFlags", f.flags]])
+  for (const [box, vals] of [["fCounties", f.counties], ["fKinds", f.kinds], ["fFlags", f.flags], ["fStack", f.flags]])
     $(box).querySelectorAll("input").forEach((i) => { i.checked = (vals || []).includes(i.value); });
+  if ($("fLists")) $("fLists").value = ((f.flags || []).map((x) => /^lists_([2-5])$/.exec(x)).find(Boolean) || [])[1] || "";
   if (window.renderCountyChips) renderCountyChips();
   $("fSale").value = f.sale || ""; $("fSweet").checked = !!f.sweet; if ($("fBeds")) $("fBeds").value = f.beds ? String(f.beds) : "";
   if ($("fBaths")) { $("fBaths").value = f.baths ? String(f.baths) : ""; $("fSqMin").value = f.sqmin ? String(f.sqmin) : ""; $("fSqMax").value = f.sqmax ? String(f.sqmax) : ""; sizeCheck(); }
@@ -3855,6 +3881,31 @@ function stackChip(f) {
   const n = f && Number(f.stacked); if (!n || n < 2) return null;
   return el("span", { class: "chip stacked", title: "Several distress signals overlap at this home, so BAP ranks it higher", text: (n >= 3 ? "3+" : String(n)) + " signals stacked" });
 }
+// how many lists each shown home is on; replaces the "signals stacked" chip where the server knows the count
+function listChips(s) {
+  if (!s) return [];
+  const names = listNames(s.m), out = [];
+  if (s.n >= 2) out.push(el("span", { class: "chip stacked", title: names.join(", "), text: "On " + s.n + " lists" }));
+  if (s.m & 128) out.push(el("span", { class: "chip", title: STACK.paid_off[1], text: "Likely paid off (est.)" }));
+  if (s.m & 256) out.push(el("span", { class: "chip", title: STACK.landlord[1], text: "Long-time landlord" }));
+  if (s.m & 16) out.push(el("span", { class: "chip", title: STACK.estate[1], text: "Estate or heirs" }));
+  return out;
+}
+async function stackFetch(ids) {
+  if (!STACK_OK || !ids.length) return null;
+  const { data, error } = await sb.rpc("lead_stack_for", { p_ids: ids });
+  return error || !Array.isArray(data) ? null : new Map(data.map((x) => [x.id, x]));
+}
+async function stackDecorate(rows) {
+  const got = await stackFetch(rows.map((r) => r.id)); if (!got) return;
+  for (const r of rows) {
+    const slot = document.querySelector('#rows [data-dscr="' + r.id + '"]'), s = got.get(r.id); if (!slot || !s) continue;
+    const box = slot.parentElement; if (box.querySelector("[data-lists]")) continue;   // already filled for this page
+    const chips = listChips(s); if (!chips.length) continue;
+    if (s.n >= 2) box.querySelectorAll(".chip.stacked").forEach((c) => c.remove());
+    const w = el("span", { "data-lists": "1", style: "display:contents" }, ...chips); box.prepend(w);
+  }
+}
 function saleCell(d) {
   const n = daysUntil(d); if (n == null) return el("span", { class: "sub", text: "None" });
   const label = n === 0 ? "Sale today" : n === 1 ? "Sale tomorrow" : "Sale in " + n + " days";
@@ -3894,6 +3945,7 @@ function render() {
     tb.append(tr);
   }
   dscrDecorate(state.rows);
+  stackDecorate(state.rows);
 }
 $("prev").onclick = () => { if (state.page > 0) { state.page--; search(); } };
 $("next").onclick = () => { state.page++; search(); };
@@ -4134,6 +4186,11 @@ async function openDetail(id) {
   const tags = [p.absentee && "Absentee", p.out_of_state && "Out of state", p.corporate_owner && "Company-owned",
     p.senior_exempt && "Senior (65+)", p.homestead && "Homestead"].filter(Boolean).join(", ");
   fact("Owner signals", tags);
+  stackFetch([id]).then((got) => {
+    const s = got && got.get(id); if (!s) return;
+    if (s.n >= 2) fact("On " + s.n + " lists", listNames(s.m).join(", "));
+    if (s.m & 128) fact("Loan", "Likely paid off. This is an estimate: the last deed on record is 30+ years old and no foreclosure is on file. BAP hasn't seen the mortgage record");
+  });
   const photoBox = el("div"); box.append(photoBox, facts);
   // look the property up elsewhere in one click
   const full = [p.address_line, p.city, (p.state || "").trim(), p.zip].filter(Boolean).join(", ");
